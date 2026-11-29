@@ -254,12 +254,17 @@ async function refreshHome() {
   const todayAct = state.daily[todayDateKey()] || { reviewed: 0, correct: 0, listened: 0 };
   const goal = state.settings.dailyGoal || 20;
   const pct = Math.min(100, Math.round((todayAct.reviewed / goal) * 100));
+  const todayAcc = todayAct.reviewed > 0 ? Math.round((todayAct.correct / todayAct.reviewed) * 100) : null;
 
   $("home-streak").textContent = String(streak);
   $("kpi-due").textContent = String(stats.due);
   $("kpi-mistakes").textContent = String(totalStats.mistakes);
   $("kpi-mastered").textContent = String(totalStats.mastered);
-  $("home-goal-text").textContent = `${todayAct.reviewed} / ${goal} 題`;
+  if (todayAct.reviewed >= goal) {
+    $("home-goal-text").textContent = `今日 ${todayAct.reviewed} 題 · 已達標 ✓（目標 ${goal}${todayAcc !== null ? ` · 正確率 ${todayAcc}%` : ""}）`;
+  } else {
+    $("home-goal-text").textContent = `${todayAct.reviewed} / ${goal} 題${todayAcc !== null ? `（正確率 ${todayAcc}%）` : ""}`;
+  }
   $("home-goal-fill").style.width = `${pct}%`;
 
   if (stats.due > 0) {
@@ -325,9 +330,20 @@ function filterWordsByScope(allWords, scope) {
 }
 
 /* ==================== 2 & 3. 盲聽四選一 & 短句語境聽解 ==================== */
-async function startQuiz(mode, overrideScope = null) {
+function startQuiz(mode, overrideScope = null) {
+  const cached = store.getAllCached();
+  if (cached) {
+    // 詞庫已快取時完全同步執行，確保 Safari 保留點擊手勢立即有聲
+    _beginQuizWithWords(mode, overrideScope, cached);
+    return;
+  }
+  store.loadAll().then((allWords) => {
+    _beginQuizWithWords(mode, overrideScope, allWords);
+  });
+}
+
+function _beginQuizWithWords(mode, overrideScope, allWords) {
   const scope = overrideScope || state.settings.selectedScope || "l14";
-  const allWords = await store.loadAll();
   const scoped = filterWordsByScope(allWords, scope);
   const requireExample = mode === "context";
 
@@ -698,17 +714,27 @@ function renderCommuteDisplay(phaseText) {
   }
 }
 
-async function startCommute() {
+function startCommute() {
+  audio.unlock();
   if (!commute.list.length) {
-    commute.list = await buildCommuteList();
-    commute.idx = 0;
-  }
-  if (!commute.list.length) {
-    showToast("這個清單目前沒有單字，請切換來源");
+    buildCommuteList().then((list) => {
+      commute.list = list;
+      commute.idx = 0;
+      if (!commute.list.length) {
+        showToast("這個清單目前沒有單字，請切換來源");
+        return;
+      }
+      _launchCommuteLoop();
+    });
     return;
   }
+  _launchCommuteLoop();
+}
 
-  stopCommute(false);
+function _launchCommuteLoop() {
+  if (commute.playing) {
+    stopCommute(false);
+  }
   commute.playing = true;
   commute.abortCtrl = new AbortController();
   const { signal } = commute.abortCtrl;
@@ -1178,6 +1204,16 @@ function bindEvents() {
 async function init() {
   applyHeaderSettings();
   bindEvents();
+
+  audio.onSilentHint = (msg) => showToast(msg);
+  // 首次點擊即同步解鎖 iOS / macOS Safari 語音引擎
+  const unlockOnce = () => {
+    audio.unlock();
+    document.removeEventListener("touchstart", unlockOnce);
+    document.removeEventListener("click", unlockOnce);
+  };
+  document.addEventListener("touchstart", unlockOnce, { passive: true });
+  document.addEventListener("click", unlockOnce);
 
   if (!audio.isSupported()) {
     showToast("提醒：目前瀏覽器不支援語音合成，請改用 Chrome / Safari / Edge");

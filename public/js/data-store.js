@@ -39,6 +39,18 @@ export class DataStore {
     return this.loadLevels([1, 2, 3, 4, 5, 6]);
   }
 
+  /** 若 6 級皆已載入快取，同步回傳全部詞彙（保留 Safari 點擊手勢同步播音） */
+  getAllCached() {
+    if (this.levels.size < 6) return null;
+    const out = [];
+    for (let lvl = 1; lvl <= 6; lvl++) {
+      const chunk = this.levels.get(lvl);
+      if (!chunk) return null;
+      out.push(...chunk);
+    }
+    return out;
+  }
+
   /** 依使用者的範圍代碼載入對應詞彙清單 */
   async loadScope(scope) {
     if (scope === "l14") return this.loadLevels([1, 2, 3, 4]);

@@ -1,11 +1,23 @@
 /**
- * 五分聽 FiveListen — 雙引擎語音播放層
+ * 五分聽 FiveListen — 雙引擎語音播放層（含 Safari / iOS 完整相容修復）
  *
  * 優先順序：
  *   1. 若存在預錄高品質神經語音音檔（public/audio/manifest.json 標記可用級別），
  *      優先播放 MP3 音檔（自然真人感、支援手機鎖屏穩定播放）。
- *   2. 否則無縫切換至瀏覽器內建 Web Speech API（零延遲、離線即用、支援美音/英音與語速調整）。
+ *   2. 否則無縫切換至瀏覽器內建 Web Speech API（離線即用、支援美音/英音與語速調整）。
+ *
+ * Safari / iOS 關鍵相容處理：
+ *   - 同步呼叫 speechSynthesis.speak（避免多餘 async/await 切斷 user gesture）
+ *   - 保留 utterance 強參考避免 Safari GC 提前回收
+ *   - 僅在實際 speaking/pending 時才 cancel()，避免 Safari cancel+speak 靜音 bug
+ *   - 優先選取 localService 穩定聲線；若 700ms 內未觸發 onstart，自動退回系統預設聲線重試
  */
+
+function detectSafari() {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return /Safari/i.test(ua) && !/Chrome|Chromium|CriOS|Edg|FxiOS|OPR|Android/i.test(ua);
+}
 
 export class AudioEngine {
   constructor() {
@@ -14,8 +26,14 @@ export class AudioEngine {
     this.voices = [];
     this.audioManifest = { available: {} };
     this.activeAudio = null;
+    this._activeUtterance = null;
+    this._unlocked = false;
+    this._safeDefaultVoiceMode = false;
+    this._silentHintShown = false;
+    this.isSafari = detectSafari();
     this.speakSeq = 0;
     this.onStateChange = null;
+    this.onSilentHint = null;
 
     this._initVoices();
     this._loadManifest();
@@ -24,10 +42,19 @@ export class AudioEngine {
   _initVoices() {
     if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
     const refresh = () => {
-      this.voices = window.speechSynthesis.getVoices() || [];
+      try {
+        this.voices = window.speechSynthesis.getVoices() || [];
+      } catch {
+        this.voices = [];
+      }
     };
     refresh();
     window.speechSynthesis.addEventListener?.("voiceschanged", refresh);
+    // Safari 有時不觸發 voiceschanged，延遲再補抓一次
+    if (this.isSafari) {
+      setTimeout(refresh, 300);
+      setTimeout(refresh, 1200);
+    }
   }
 
   async _loadManifest() {
@@ -48,6 +75,18 @@ export class AudioEngine {
 
   isSupported() {
     return typeof window !== "undefined" && ("speechSynthesis" in window || typeof Audio !== "undefined");
+  }
+
+  /** 在使用者點擊當下同步喚醒 iOS / macOS Safari 語音引擎（不額外塞入空白句避免與真實播音競態） */
+  unlock() {
+    if (this._unlocked) return;
+    this._unlocked = true;
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    try {
+      window.speechSynthesis.resume?.();
+    } catch {
+      // ignore
+    }
   }
 
   hasPrebuiltAudio(level, accent = this.accent) {
@@ -75,28 +114,58 @@ export class AudioEngine {
     }
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
-        window.speechSynthesis.cancel();
+        const synth = window.speechSynthesis;
+        if (synth.speaking || synth.pending) {
+          synth.cancel();
+        }
       } catch {
         // ignore
       }
     }
+    this._activeUtterance = null;
     this.onStateChange?.(false);
   }
 
   _pickVoice(langCode) {
+    if (this._safeDefaultVoiceMode) return null;
     if (!this.voices.length && typeof window !== "undefined" && "speechSynthesis" in window) {
-      this.voices = window.speechSynthesis.getVoices() || [];
+      try {
+        this.voices = window.speechSynthesis.getVoices() || [];
+      } catch {
+        this.voices = [];
+      }
     }
+    if (!this.voices.length) return null;
+
     const lower = langCode.toLowerCase();
-    // 優先挑選高品質系統神經／自然聲線（Google / Samantha / Daniel / Natural / Enhanced）
-    const matches = this.voices.filter((v) => v.lang && v.lang.toLowerCase().startsWith(lower));
+    // 過濾出符合語系（允許 en_US 與 en-US）
+    const matches = this.voices.filter((v) => {
+      const vl = (v.lang || "").replace("_", "-").toLowerCase();
+      return vl === lower || vl.startsWith(lower + "-");
+    });
+
+    if (this.isSafari) {
+      // Safari 優先選本地穩定聲線（localService !== false），避免選到未下載的雲端壞聲線
+      const localMatches = matches.filter((v) => v.localService !== false);
+      const pool = localMatches.length ? localMatches : matches;
+      const applePreferred =
+        pool.find((v) => /\b(samantha|daniel|alex|karen|moira|tessa|serena|martha|aaron|nicky)\b/i.test(v.name)) ||
+        pool.find((v) => v.default) ||
+        pool[0];
+      return applePreferred || null;
+    }
+
     const preferred =
       matches.find((v) => /natural|neural|google|samantha|daniel|aria|sonia|enhanced|premium/i.test(v.name)) ||
+      matches.find((v) => v.default) ||
       matches[0];
     if (preferred) return preferred;
 
     const prefix = lower.split("-")[0];
-    return this.voices.find((v) => v.lang && v.lang.toLowerCase().startsWith(prefix)) || null;
+    return (
+      this.voices.find((v) => (v.lang || "").replace("_", "-").toLowerCase().startsWith(prefix)) ||
+      null
+    );
   }
 
   _playAudioFile(url, rate, seq) {
@@ -126,7 +195,7 @@ export class AudioEngine {
     });
   }
 
-  speakText(text, { lang, rate = this.rate } = {}) {
+  speakText(text, { lang, rate = this.rate, _isRetry = false } = {}) {
     const seq = ++this.speakSeq;
     const targetLang = lang || (this.accent === "uk" ? "en-GB" : "en-US");
 
@@ -143,70 +212,137 @@ export class AudioEngine {
       return Promise.resolve(false);
     }
 
+    const synth = window.speechSynthesis;
+
     return new Promise((resolve) => {
+      const doSpeak = () => {
+        if (this.speakSeq !== seq) return resolve(false);
+
+        const utter = new SpeechSynthesisUtterance(text);
+        utter.lang = targetLang;
+        utter.rate = Math.max(0.5, Math.min(2.0, rate));
+        utter.pitch = 1;
+        utter.volume = 1;
+
+        const voice = _isRetry ? null : this._pickVoice(targetLang);
+        if (voice) {
+          utter.voice = voice;
+        }
+
+        // 保留強參考防止 Safari GC 回收
+        this._activeUtterance = utter;
+        this.onStateChange?.(true);
+
+        let started = false;
+        let settled = false;
+        let startWatch = null;
+        let guardTimer = null;
+
+        const finish = (ok) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(startWatch);
+          clearTimeout(guardTimer);
+          if (this._activeUtterance === utter) this._activeUtterance = null;
+          this.onStateChange?.(false);
+          resolve(ok && this.speakSeq === seq);
+        };
+
+        utter.onstart = () => {
+          started = true;
+          clearTimeout(startWatch);
+        };
+        utter.onend = () => finish(true);
+        utter.onerror = (ev) => {
+          // 若指定 voice 出錯（常見於 Safari 未下載的聲線），退回系統預設聲線重試一次
+          if (!_isRetry && voice && ev?.error !== "canceled" && ev?.error !== "interrupted") {
+            this._safeDefaultVoiceMode = true;
+            settled = true;
+            clearTimeout(startWatch);
+            clearTimeout(guardTimer);
+            this.speakText(text, { lang: targetLang, rate, _isRetry: true }).then(resolve);
+            return;
+          }
+          finish(false);
+        };
+
+        // Safari 無聲偵測救援：若 750ms 還沒觸發 onstart
+        startWatch = setTimeout(() => {
+          if (started || settled || this.speakSeq !== seq) return;
+          if (!_isRetry && voice) {
+            this._safeDefaultVoiceMode = true;
+            try {
+              if (synth.speaking || synth.pending) synth.cancel();
+            } catch {
+              // ignore
+            }
+            settled = true;
+            clearTimeout(guardTimer);
+            this.speakText(text, { lang: targetLang, rate, _isRetry: true }).then(resolve);
+            return;
+          }
+          if (this.isSafari && !this._silentHintShown) {
+            this._silentHintShown = true;
+            this.onSilentHint?.("Safari 尚未播放語音：請先點一下聲波按鈕、確認裝置未靜音，或在系統設定確認已啟用英文語音。");
+          }
+        }, 750);
+
+        const guardMs = Math.max(4500, Math.min(18000, text.length * 190));
+        guardTimer = setTimeout(() => finish(true), guardMs);
+
+        try {
+          synth.resume?.();
+          synth.speak(utter);
+        } catch {
+          finish(false);
+        }
+      };
+
+      // 關鍵：只在真的正在播放或排隊中才呼叫 cancel()；在 Safari 若剛 cancel 則讓出 40ms 避免新 utterance 被一起取消
       try {
-        window.speechSynthesis.cancel();
+        if (synth.speaking || synth.pending) {
+          synth.cancel();
+          if (this.isSafari) {
+            setTimeout(doSpeak, 40);
+            return;
+          }
+        }
       } catch {
         // ignore
       }
 
-      const utter = new SpeechSynthesisUtterance(text);
-      utter.lang = targetLang;
-      utter.rate = rate;
-      const voice = this._pickVoice(targetLang);
-      if (voice) utter.voice = voice;
-
-      this.onStateChange?.(true);
-      let settled = false;
-      const finish = (ok) => {
-        if (settled) return;
-        settled = true;
-        this.onStateChange?.(false);
-        resolve(ok && this.speakSeq === seq);
-      };
-
-      utter.onend = () => finish(true);
-      utter.onerror = () => finish(false);
-
-      // 安全逾時防護（避免部分行動瀏覽器 onend 未觸發造成通勤連播卡死）
-      const guardMs = Math.max(4500, Math.min(18000, text.length * 180));
-      setTimeout(() => finish(true), guardMs);
-
-      window.speechSynthesis.speak(utter);
+      // 同步呼叫，完整保留 Safari 的 user gesture！
+      doSpeak();
     });
   }
 
-  /** 播放單字（自動優先預錄神經音檔，失敗則無縫改用 Web Speech API） */
-  async speakWord(wordItem, { rate = this.rate } = {}) {
-    if (!wordItem) return false;
-    const seq = ++this.speakSeq;
+  /** 播放單字（保持同步呼叫以符合 Safari user gesture 限制） */
+  speakWord(wordItem, { rate = this.rate } = {}) {
+    if (!wordItem) return Promise.resolve(false);
     if (this.hasPrebuiltAudio(wordItem.l)) {
-      try {
-        return await this._playAudioFile(`audio/${this.accent}/${wordItem.id}.mp3`, rate, seq);
-      } catch {
-        // fallback below
-      }
+      const seq = ++this.speakSeq;
+      return this._playAudioFile(`audio/${this.accent}/${wordItem.id}.mp3`, rate, seq).catch(() =>
+        this.speakText(wordItem.h, { rate })
+      );
     }
     return this.speakText(wordItem.h, { rate });
   }
 
-  /** 播放自然例句 */
-  async speakExample(wordItem, { rate = this.rate } = {}) {
-    if (!wordItem || !wordItem.ex || !wordItem.ex.en) return false;
-    const seq = ++this.speakSeq;
+  /** 播放自然例句（保持同步呼叫以符合 Safari user gesture 限制） */
+  speakExample(wordItem, { rate = this.rate } = {}) {
+    if (!wordItem || !wordItem.ex || !wordItem.ex.en) return Promise.resolve(false);
     if (this.hasPrebuiltAudio(wordItem.l)) {
-      try {
-        return await this._playAudioFile(`audio/${this.accent}/${wordItem.id}_ex.mp3`, rate, seq);
-      } catch {
-        // fallback below
-      }
+      const seq = ++this.speakSeq;
+      return this._playAudioFile(`audio/${this.accent}/${wordItem.id}_ex.mp3`, rate, seq).catch(() =>
+        this.speakText(wordItem.ex.en, { rate })
+      );
     }
     return this.speakText(wordItem.ex.en, { rate });
   }
 
   /** 播放中文提示（用於通勤磨耳朵模式） */
-  async speakZh(zhText, { rate = 1.05 } = {}) {
-    if (!zhText) return false;
+  speakZh(zhText, { rate = 1.05 } = {}) {
+    if (!zhText) return Promise.resolve(false);
     return this.speakText(zhText, { lang: "zh-TW", rate });
   }
 }
