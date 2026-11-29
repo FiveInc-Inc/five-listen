@@ -1,4 +1,4 @@
-const CACHE_NAME = "fivelisten-v6";
+const CACHE_NAME = "fivelisten-v7";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -10,6 +10,7 @@ const APP_SHELL = [
   "./js/browser-guard.js",
   "./js/data-store.js",
   "./js/quiz-engine.js",
+  "./js/screen-code.js",
   "./js/srs.js",
   "./js/storage.js",
   "./js/sync-client.js",

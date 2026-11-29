@@ -1421,3 +1421,191 @@ select:focus-visible {
   overflow: hidden;
   clip: rect(0, 0, 0, 0);
 }
+
+/* ---------- Debug Mode 畫面編碼浮標與對照表 ---------- */
+.fl-debug-badge {
+  position: fixed;
+  z-index: 80;
+  display: flex;
+  align-items: stretch;
+  max-width: calc(100vw - 20px);
+  border-radius: 12px;
+  border: 1.5px solid var(--accent);
+  background: color-mix(in srgb, var(--surface) 95%, transparent);
+  color: var(--ink);
+  box-shadow: var(--shadow-md);
+  overflow: hidden;
+  font-size: 0.78rem;
+}
+
+[data-theme="eink"] .fl-debug-badge {
+  background: #ffffff;
+  border-width: 2px;
+  box-shadow: none;
+}
+
+.fl-debug-badge.pos-bl {
+  left: 10px;
+  bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 10px);
+}
+
+.fl-debug-badge.pos-br {
+  right: 10px;
+  bottom: calc(var(--nav-height) + env(safe-area-inset-bottom, 0px) + 10px);
+}
+
+.fl-debug-badge.pos-tl {
+  left: 10px;
+  top: 64px;
+}
+
+.fl-debug-badge.pos-tr {
+  right: 10px;
+  top: 64px;
+}
+
+.fl-debug-main {
+  text-align: left;
+  padding: 7px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.fl-debug-main:hover {
+  background: var(--bg-subtle);
+}
+
+.fl-debug-code {
+  font-family: var(--font-mono);
+  font-weight: 800;
+  color: var(--accent);
+  font-size: 0.82rem;
+  letter-spacing: 0.02em;
+}
+
+.fl-debug-name {
+  font-weight: 700;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+
+.fl-debug-meta {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  color: var(--ink-muted);
+}
+
+.fl-debug-tools {
+  display: flex;
+  align-items: center;
+  border-left: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+
+.fl-debug-ico {
+  width: 34px;
+  height: 100%;
+  min-height: 40px;
+  display: grid;
+  place-items: center;
+  font-size: 0.86rem;
+  color: var(--ink-secondary);
+}
+
+.fl-debug-ico:hover {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.fl-catalog-sheet {
+  max-width: 640px;
+}
+
+.fl-cat-rows {
+  display: grid;
+  gap: 7px;
+}
+
+.fl-cat-row {
+  width: 100%;
+  text-align: left;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.fl-cat-row:hover {
+  border-color: var(--accent);
+  background: var(--bg-subtle);
+}
+
+.fl-cat-row.current {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.fl-cat-code {
+  font-family: var(--font-mono);
+  font-weight: 800;
+  font-size: 0.8rem;
+  color: var(--accent);
+  min-width: 112px;
+  flex-shrink: 0;
+}
+
+.fl-cat-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.fl-cat-name {
+  font-weight: 700;
+  font-size: 0.88rem;
+  color: var(--ink);
+}
+
+.fl-cat-target {
+  font-size: 0.75rem;
+  color: var(--ink-muted);
+}
+
+.fl-cat-now {
+  font-size: 0.72rem;
+  font-weight: 800;
+  background: var(--accent);
+  color: var(--accent-ink);
+  padding: 2px 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+@media print {
+  .topbar,
+  .bottom-nav,
+  .fl-debug-badge,
+  .app-main {
+    display: none !important;
+  }
+  #fl-debug-catalog {
+    position: static !important;
+    background: #ffffff !important;
+    padding: 0 !important;
+  }
+  #fl-debug-catalog .modal-sheet {
+    max-width: 100% !important;
+    max-height: none !important;
+    border: none !important;
+    box-shadow: none !important;
+  }
+}

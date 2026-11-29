@@ -19,6 +19,7 @@ import {
 } from "./storage.js";
 import { getSavedSyncCode, setSavedSyncCode, syncWithCloud } from "./sync-client.js";
 import { generateSyncCode, normalizeSyncCode } from "./sync-logic.js";
+import { initScreenCodeDebugger } from "./screen-code.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -47,10 +48,13 @@ const store = new DataStore();
 const audio = new AudioEngine();
 let state = loadState();
 let activeTab = "home";
+let activeModalCode = null;
+let screenDebug = null;
 
 // 目前進行中的練習 session
 const quiz = {
   mode: null, // 'blind' | 'context'
+  viewState: "idle", // 'idle' | 'question' | 'reveal' | 'summary' | 'empty'
   queue: [],
   pool: [],
   idx: 0,
@@ -110,20 +114,29 @@ function applyHeaderSettings() {
 
   const badge = $("audio-engine-badge");
   if (badge) badge.textContent = audio.getEngineLabel(1);
+  screenDebug?.update();
 }
 
 /* ==================== 頁內彈窗（不用原生 confirm/alert） ==================== */
-function openModal(title, bodyHtml) {
+function openModal(title, bodyHtml, modalCode = "FLM-DIALOG") {
   $("modal-title").textContent = title;
   $("modal-body").innerHTML = bodyHtml;
-  $("modal-backdrop").classList.add("open");
+  const el = $("modal-backdrop");
+  el.dataset.screenModal = modalCode;
+  el.classList.add("open");
+  activeModalCode = modalCode;
+  screenDebug?.update();
 }
 
 function closeModal() {
-  $("modal-backdrop").classList.remove("open");
+  const el = $("modal-backdrop");
+  el.classList.remove("open");
+  delete el.dataset.screenModal;
+  activeModalCode = null;
+  screenDebug?.update();
 }
 
-function openConfirmModal({ title, message, confirmLabel = "確認", danger = false, onConfirm }) {
+function openConfirmModal({ title, message, confirmLabel = "確認", danger = false, modalCode = "FLM-DIALOG", onConfirm }) {
   openModal(
     title,
     `
@@ -132,7 +145,8 @@ function openConfirmModal({ title, message, confirmLabel = "確認", danger = fa
         <button id="modal-cancel-btn" class="btn btn-sm" type="button">取消</button>
         <button id="modal-ok-btn" class="btn btn-sm ${danger ? "btn-danger" : "btn-primary"}" type="button">${escapeHtml(confirmLabel)}</button>
       </div>
-    `
+    `,
+    modalCode
   );
   $("modal-cancel-btn").onclick = closeModal;
   $("modal-ok-btn").onclick = () => {
@@ -177,7 +191,8 @@ function openWordDetail(wordItem) {
       <p class="section-meta" style="margin-top:12px;">
         目前狀態：${masteryLabel(mastery)}${card && card.reps ? ` · 已複習 ${card.reps} 次 · 下次間隔 ${card.intervalDays} 天` : ""}
       </p>
-    `
+    `,
+    "FLM-WORD"
   );
 
   $("md-play-word").onclick = () => audio.speakWord(wordItem);
@@ -235,6 +250,7 @@ function switchTab(tabName) {
   } else if (tabName === "library") {
     ensureLibraryLoaded();
   }
+  screenDebug?.update();
 }
 
 /* ==================== 1. 首頁：今日五分鐘 ==================== */
@@ -374,6 +390,7 @@ function _beginQuizWithWords(mode, overrideScope, allWords) {
   $(`${prefix}-stage-wrap`).style.display = "block";
 
   if (queue.length === 0) {
+    quiz.viewState = "empty";
     $(`${prefix}-stage-wrap`).style.display = "none";
     $(`${prefix}-summary`).style.display = "block";
     $(`${prefix}-summary`).innerHTML = `
@@ -384,6 +401,7 @@ function _beginQuizWithWords(mode, overrideScope, allWords) {
       </div>
     `;
     $(`${prefix}-empty-home`).onclick = () => switchTab("home");
+    screenDebug?.update();
     return;
   }
 
@@ -396,9 +414,11 @@ function renderQuizQuestion() {
   const word = quiz.queue[quiz.idx];
   const total = quiz.queue.length;
 
+  quiz.viewState = "question";
   quiz.answered = false;
   quiz.replays = 0;
   quiz.usedClue = false;
+  screenDebug?.update();
 
   $(`${prefix}-progress`).textContent = `${quiz.idx + 1} / ${total}`;
   $(`${prefix}-bar`).style.width = `${Math.round((quiz.idx / total) * 100)}%`;
@@ -563,6 +583,9 @@ function handleQuizAnswer(choiceIdx) {
   const exBtn = $(`${prefix}-relisten-ex`);
   if (exBtn) exBtn.onclick = () => audio.speakExample(word);
   $(`${prefix}-next-btn`).onclick = advanceQuiz;
+
+  quiz.viewState = "reveal";
+  screenDebug?.update();
 }
 
 function advanceQuiz() {
@@ -579,6 +602,9 @@ function renderQuizSummary() {
   const prefix = mode === "blind" ? "blind" : "context";
   const total = quiz.queue.length;
   const acc = total ? Math.round((quiz.correctCount / total) * 100) : 0;
+
+  quiz.viewState = "summary";
+  screenDebug?.update();
 
   $(`${prefix}-bar`).style.width = "100%";
   $(`${prefix}-stage-wrap`).style.display = "none";
@@ -746,6 +772,7 @@ function _launchCommuteLoop() {
   const minutes = Number($("commute-timer").value) || 0;
   commute.stopAt = minutes > 0 ? Date.now() + minutes * 60 * 1000 : 0;
 
+  screenDebug?.update();
   runCommuteLoop(signal);
 }
 
@@ -755,6 +782,7 @@ function stopCommute(updateUi = true) {
   commute.abortCtrl = null;
   audio.stop();
   if (updateUi) renderCommuteDisplay("已暫停");
+  screenDebug?.update();
 }
 
 async function runCommuteLoop(signal) {
@@ -1111,6 +1139,7 @@ function bindEvents() {
       document.querySelectorAll("#lib-filter-strip .chip").forEach((c) => c.classList.remove("active"));
       chip.classList.add("active");
       renderLibraryList();
+      screenDebug?.update();
     };
   });
   $("lib-load-more").onclick = () => {
@@ -1166,6 +1195,7 @@ function bindEvents() {
       message: "確定要清除這台裝置上所有的複習紀錄與錯題本嗎？建議先按「匯出進度 JSON」備份。",
       confirmLabel: "確定清除",
       danger: true,
+      modalCode: "FLM-CONFIRM-RESET",
       onConfirm: () => {
         const keepSettings = { ...state.settings };
         state = createEmptyState();
@@ -1190,7 +1220,8 @@ function bindEvents() {
         openModal(
           "LINE 專用分享連結",
           `<p style="margin:0 0 10px; color:var(--ink-secondary);">把這個連結貼到 LINE，點開就會自動跳外部瀏覽器播放語音：</p>
-           <input type="text" readonly value="${escapeHtml(shareUrl)}" style="width:100%; padding:10px; border:1px solid var(--border); border-radius:8px; font-family:var(--font-mono); font-size:0.84rem;" onclick="this.select()" />`
+           <input type="text" readonly value="${escapeHtml(shareUrl)}" style="width:100%; padding:10px; border:1px solid var(--border); border-radius:8px; font-family:var(--font-mono); font-size:0.84rem;" onclick="this.select()" />`,
+          "FLM-LINE-SHARE"
         );
       }
     };
@@ -1299,6 +1330,7 @@ function renderSyncUi() {
     bound.style.display = "none";
     badge.textContent = "僅存本機";
   }
+  screenDebug?.update();
 }
 
 async function runCloudSync({ silent = false, overrideCode = null } = {}) {
@@ -1393,6 +1425,7 @@ function bindSyncEvents() {
         title: "解除跨裝置同步",
         message: "解除後本機的練習進度仍會保留，只是不會再自動與雲端同步。確定要解除嗎？",
         confirmLabel: "確定解除",
+        modalCode: "FLM-CONFIRM-SYNC",
         onConfirm: () => {
           setSavedSyncCode("");
           lastSyncAt = 0;
@@ -1410,6 +1443,20 @@ async function init() {
   bindEvents();
   bindSyncEvents();
   renderSyncUi();
+
+  screenDebug = initScreenCodeDebugger({
+    getContext: () => ({
+      tab: activeTab,
+      quizState: quiz.viewState,
+      commutePlaying: commute.playing,
+      libraryFilter: library.filter,
+      modalCode: activeModalCode,
+      inAppBanner: Boolean($("inapp-banner") && $("inapp-banner").style.display !== "none"),
+      audioTag: `${audio.hasPrebuiltAudio(1) ? "MP3" : "TTS"}/${state.settings.accent.toUpperCase()}`,
+      syncTag: getSavedSyncCode() ? "D1" : "Local",
+    }),
+    onToast: showToast,
+  });
 
   audio.onManifestLoaded = () => applyHeaderSettings();
   audio.onSilentHint = (msg) => showToast(msg);
