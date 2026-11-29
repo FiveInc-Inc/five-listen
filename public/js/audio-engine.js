@@ -69,6 +69,22 @@ export class AudioEngine {
       if (res.ok) {
         const data = await res.json();
         this.audioManifest = { available: {}, baseUrl: "", ...data };
+        if (data.remoteManifestUrl) {
+          try {
+            const remoteRes = await fetch(data.remoteManifestUrl, { cache: "no-cache" });
+            if (remoteRes.ok) {
+              const remoteData = await remoteRes.json();
+              this.audioManifest = {
+                ...this.audioManifest,
+                ...remoteData,
+                baseUrl: remoteData.baseUrl || this.audioManifest.baseUrl,
+              };
+            }
+          } catch {
+            // R2 尚未上傳音檔前保持靜默，退回系統語音
+          }
+        }
+        this.onManifestLoaded?.(this.audioManifest);
       }
     } catch {
       // 尚未生成預錄音檔屬正常情況，預設使用 Web Speech API

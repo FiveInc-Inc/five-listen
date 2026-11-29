@@ -17,6 +17,8 @@ import {
   saveState,
   todayDateKey,
 } from "./storage.js";
+import { getSavedSyncCode, setSavedSyncCode, syncWithCloud } from "./sync-client.js";
+import { generateSyncCode, normalizeSyncCode } from "./sync-logic.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -511,6 +513,7 @@ function handleQuizAnswer(choiceIdx) {
   state.progress[word.id] = reviewCard(state.progress[word.id], quality);
   recordDailyActivity(state, { reviewed: 1, correct: isCorrect ? 1 : 0 });
   saveState(state);
+  scheduleAutoSync();
 
   // 若為短句模式，補全空格高亮
   if (mode === "context") {
@@ -1274,11 +1277,141 @@ function setupInAppBrowserGuard() {
   };
 }
 
+let autoSyncTimer = null;
+let lastSyncAt = 0;
+
+function renderSyncUi() {
+  const code = getSavedSyncCode();
+  const unbound = $("sync-unbound-box");
+  const bound = $("sync-bound-box");
+  const badge = $("sync-status-badge");
+  if (!unbound || !bound || !badge) return;
+
+  if (code) {
+    unbound.style.display = "none";
+    bound.style.display = "block";
+    $("sync-code-display").textContent = code;
+    badge.textContent = lastSyncAt
+      ? `已同步 · ${new Date(lastSyncAt).toLocaleTimeString("zh-TW", { hour: "2-digit", minute: "2-digit" })}`
+      : "已啟用同步碼";
+  } else {
+    unbound.style.display = "block";
+    bound.style.display = "none";
+    badge.textContent = "僅存本機";
+  }
+}
+
+async function runCloudSync({ silent = false, overrideCode = null } = {}) {
+  const code = overrideCode || getSavedSyncCode();
+  if (!code) return false;
+  const badge = $("sync-status-badge");
+  if (badge) badge.textContent = "同步中…";
+  try {
+    const res = await syncWithCloud(code, state);
+    state = res.state;
+    saveState(state);
+    lastSyncAt = res.updatedAt;
+    applyHeaderSettings();
+    renderSyncUi();
+    refreshHome();
+    if (activeTab === "library") renderLibraryList();
+    if (!silent) {
+      showToast(res.existedOnCloud ? "已完成跨裝置雙向合併同步" : "已上傳本機進度至雲端");
+    }
+    return true;
+  } catch (err) {
+    renderSyncUi();
+    if (!silent) {
+      showToast(err.message || "雲端同步失敗");
+    }
+    return false;
+  }
+}
+
+function scheduleAutoSync() {
+  if (!getSavedSyncCode()) return;
+  clearTimeout(autoSyncTimer);
+  autoSyncTimer = setTimeout(() => {
+    runCloudSync({ silent: true });
+  }, 3000);
+}
+
+function bindSyncEvents() {
+  const createBtn = $("btn-sync-create");
+  if (createBtn) {
+    createBtn.onclick = async () => {
+      const code = generateSyncCode();
+      const ok = await runCloudSync({ silent: false, overrideCode: code });
+      if (ok) {
+        setSavedSyncCode(code);
+        renderSyncUi();
+      }
+    };
+  }
+
+  const bindBtn = $("btn-sync-bind");
+  if (bindBtn) {
+    bindBtn.onclick = async () => {
+      const raw = $("input-sync-code").value;
+      const code = normalizeSyncCode(raw);
+      if (!code) {
+        showToast("請輸入正確的同步碼（格式如 FL-7K9M-2P4X-8Q3R）");
+        return;
+      }
+      const ok = await runCloudSync({ silent: false, overrideCode: code });
+      if (ok) {
+        setSavedSyncCode(code);
+        $("input-sync-code").value = "";
+        renderSyncUi();
+      }
+    };
+  }
+
+  const copyBtn = $("btn-sync-copy");
+  if (copyBtn) {
+    copyBtn.onclick = async () => {
+      const code = getSavedSyncCode();
+      if (!code) return;
+      try {
+        await navigator.clipboard.writeText(code);
+        showToast("已複製同步碼，可在其他裝置貼上綁定");
+      } catch {
+        showToast(`請手動複製同步碼：${code}`);
+      }
+    };
+  }
+
+  const nowBtn = $("btn-sync-now");
+  if (nowBtn) {
+    nowBtn.onclick = () => runCloudSync({ silent: false });
+  }
+
+  const unlinkBtn = $("btn-sync-unlink");
+  if (unlinkBtn) {
+    unlinkBtn.onclick = () => {
+      openConfirmModal({
+        title: "解除跨裝置同步",
+        message: "解除後本機的練習進度仍會保留，只是不會再自動與雲端同步。確定要解除嗎？",
+        confirmLabel: "確定解除",
+        onConfirm: () => {
+          setSavedSyncCode("");
+          lastSyncAt = 0;
+          renderSyncUi();
+          showToast("已解除雲端同步（本機進度已保留）");
+        },
+      });
+    };
+  }
+}
+
 async function init() {
   setupInAppBrowserGuard();
   applyHeaderSettings();
   bindEvents();
+  bindSyncEvents();
+  renderSyncUi();
 
+  audio.onManifestLoaded = () => applyHeaderSettings();
   audio.onSilentHint = (msg) => showToast(msg);
   // 首次點擊即同步解鎖 iOS / macOS Safari 語音引擎
   const unlockOnce = () => {
@@ -1297,6 +1430,11 @@ async function init() {
     await refreshHome();
   } catch (err) {
     showToast(`詞庫載入失敗：${err.message}`);
+  }
+
+  // 若已綁定同步碼，啟動時靜默與雲端合併一次
+  if (getSavedSyncCode()) {
+    runCloudSync({ silent: true });
   }
 
   // 註冊 PWA Service Worker（僅在 http/https 環境）

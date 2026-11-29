@@ -327,10 +327,44 @@
         <div id="lib-appendix-list"></div>
       </section>
 
+      <section class="card" style="margin-top: 14px;" aria-label="跨裝置雲端同步">
+        <div class="section-head">
+          <h3 class="section-title">☁️ 跨裝置雲端同步（免註冊）</h3>
+          <span class="section-meta" id="sync-status-badge">僅存本機</span>
+        </div>
+        <p class="section-meta" style="margin: 0 0 12px;">
+          不收 Email、不存個資。啟用後取得一組匿名同步碼，在手機與電腦輸入同一組碼，練習進度就會自動雙向無損合併。
+        </p>
+
+        <div id="sync-unbound-box">
+          <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px;">
+            <button id="btn-sync-create" class="btn btn-sm btn-primary" type="button">✨ 產生新同步碼並啟用</button>
+          </div>
+          <div class="search-bar" style="margin-bottom: 0;">
+            <input id="input-sync-code" type="text" placeholder="或貼上別台裝置的同步碼（如 FL-7K9M-2P4X-8Q3R）" aria-label="輸入同步碼" />
+            <button id="btn-sync-bind" class="btn btn-sm" type="button">綁定合併</button>
+          </div>
+        </div>
+
+        <div id="sync-bound-box" style="display: none;">
+          <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding: 10px 12px; border-radius: var(--radius-sm); background: var(--bg-subtle); border: 1px solid var(--border); margin-bottom: 10px;">
+            <div>
+              <div class="section-meta">你的匿名同步碼</div>
+              <strong id="sync-code-display" style="font-family: var(--font-mono); font-size: 1rem; letter-spacing: 0.04em;"></strong>
+            </div>
+            <button id="btn-sync-copy" class="btn btn-sm" type="button">📋 複製</button>
+          </div>
+          <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+            <button id="btn-sync-now" class="btn btn-sm btn-primary" type="button">🔄 立即同步</button>
+            <button id="btn-sync-unlink" class="btn btn-sm" type="button">解除同步</button>
+          </div>
+        </div>
+      </section>
+
       <section class="card" style="margin-top: 14px;">
         <div class="section-head">
           <h3 class="section-title">學習進度備份與設定</h3>
-          <span class="section-meta">資料僅存於本機</span>
+          <span class="section-meta">本機 JSON 備份</span>
         </div>
         <div class="form-grid" style="margin-bottom: 12px;">
           <div class="field">

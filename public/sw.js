@@ -1,4 +1,4 @@
-const CACHE_NAME = "fivelisten-v4";
+const CACHE_NAME = "fivelisten-v5";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -12,6 +12,8 @@ const APP_SHELL = [
   "./js/quiz-engine.js",
   "./js/srs.js",
   "./js/storage.js",
+  "./js/sync-client.js",
+  "./js/sync-logic.js",
   "./data/meta.json",
 ];
 
@@ -35,6 +37,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.startsWith("/api/") || url.pathname.endsWith("audio/manifest.json")) return;
 
   // Stale-while-revalidate for JSON data & static assets
   event.respondWith(
@@ -42,7 +45,7 @@ self.addEventListener("fetch", (event) => {
       const cached = await cache.match(request);
       const networkFetch = fetch(request)
         .then((res) => {
-          if (res && res.ok && !url.pathname.endsWith("audio/manifest.json")) {
+          if (res && res.ok) {
             cache.put(request, res.clone());
           }
           return res;

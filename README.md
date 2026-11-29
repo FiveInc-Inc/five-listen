@@ -45,26 +45,42 @@ npm run check
 
 ---
 
-## 語音引擎架構與高品質神經語音升級
+## 語音引擎架構與預錄真人神經語音（Cloudflare R2）
 
-前端 [`AudioEngine`](public/js/audio-engine.js) 採雙層架構：
-- **預設即開即用**：使用瀏覽器內建 Web Speech API（支援美音 US / 英音 UK 與 `0.75x～1.15x` 語速）。
-- **無縫升級自然語音（Edge Neural TTS）**：若想升級為自然真人感神經語音並提升手機鎖屏連播品質，執行內建批次腳本即可產出 MP3 並自動寫入 `public/audio/manifest.json`（前端會自動偵測並優先播放）：
+前端 [`AudioEngine`](public/js/audio-engine.js) 會自動偵測 `https://five-listen-audio.fiveinc.studio/manifest.json`：
+- **啟用預錄 MP3（推薦，iPhone 靜音模式／LINE／Android 全裝置 100% 有聲）**：
+  1. 在 Cloudflare R2 建立 Bucket（例如 `five-listen-audio`）。
+  2. 在該 Bucket 的 **Settings → Public access → Custom Domains** 綁定一層子網域 **`five-listen-audio.fiveinc.studio`**（注意：使用一層子網域可直接免費套用 Cloudflare Universal SSL），並在 `fiveinc.studio` 的 Workers Routes 確認 `five-listen-audio.fiveinc.studio/*` 設為 **`None`**。
+  3. 從本專案 GitHub Release **`audio-v1`** 下載全 6 級美音＋英音壓縮檔並執行一鍵上傳腳本：
+     ```bash
+     gh release download audio-v1 --repo FiveInc-Inc/five-listen --dir ./audio_dl
+     mkdir -p ./audio_dist
+     for f in ./audio_dl/audio-level-*.tar.gz; do tar -xzf "$f" -C ./audio_dist; done
+     cp ./audio_dl/manifest.json ./audio_dist/manifest.json
+     ./scripts/upload_audio_r2.sh ./audio_dist r2:five-listen-audio
+     ```
+  4. 上傳完成後**無需重新部署 Pages**，全站會自動切換為微軟神經語音真人 MP3。
+- **未上傳前**：自動退回瀏覽器內建 Web Speech API。
 
-```bash
-pip install edge-tts
-# 先生成 Level 1 美音與英音測試
-python3 scripts/generate_audio.py --levels 1 --accent us uk
-```
+---
+
+## 跨裝置匿名雲端同步（獨立 D1，免帳號免個資）
+
+專案內建 Cloudflare Pages Function [`functions/api/sync.js`](functions/api/sync.js) 與 Migration [`migrations/0001_sync_profiles.sql`](migrations/0001_sync_profiles.sql)：
+1. 在 Cloudflare **Storage & Databases → D1 SQL Database** 建立一顆專屬獨立庫（例如 `five-listen-d1`，切勿與五分墨主站共用）。
+2. 在該 D1 的 **Console** 貼上執行 [`migrations/0001_sync_profiles.sql`](migrations/0001_sync_profiles.sql)。
+3. 在 `five-listen` Pages 專案 → **Settings → Bindings → Add → D1 database**：
+   - **Variable name**：`DB`
+   - **D1 database**：選 `five-listen-d1`
+4. 存檔後重整網站，即可在「詞庫 → ☁️ 跨裝置雲端同步」產生匿名同步碼（例如 `FL-7K9M-2P4X-8Q3R`），手機與電腦輸入同一組碼即可自動無損雙向合併進度。
 
 ---
 
 ## 部署至 `five-listen.fiveinc.studio`（Cloudflare Pages）
 
-本專案為純靜態站點，不需 Worker CPU 或資料庫：
 1. 於 Cloudflare Pages 建立專案並連結 `FiveInc-Inc/five-listen`。
 2. Build command 留空，Build output directory 填 **`public`**。
-3. 於 Custom domains 綁定已保留的 **`five-listen.fiveinc.studio`**。
+3. 於 Custom domains 綁定已保留的 **`five-listen.fiveinc.studio`**，並在 `fiveinc.studio` 的 Workers Routes 設定 `five-listen.fiveinc.studio/*` → **`None`**。
 
 ---
 
