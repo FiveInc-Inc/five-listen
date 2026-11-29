@@ -55,7 +55,7 @@ npm run check
      ```bash
      gh release download audio-v1 --repo FiveInc-Inc/five-listen --dir ./audio_dl
      mkdir -p ./audio_dist
-     for f in ./audio_dl/audio-level-*.tar.gz; do tar -xzf "$f" -C ./audio_dist; done
+     for f in ./audio_dl/audio-*.tar.gz; do tar -xzf "$f" -C ./audio_dist; done
      cp ./audio_dl/manifest.json ./audio_dist/manifest.json
      ./scripts/upload_audio_r2.sh ./audio_dist r2:five-listen-audio
      ```

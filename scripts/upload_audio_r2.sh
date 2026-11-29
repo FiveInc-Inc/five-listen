@@ -12,7 +12,7 @@
 #   # 1) 從 GitHub Release audio-v1 下載壓縮檔並解壓到 ./audio_dist
 #   gh release download audio-v1 --repo FiveInc-Inc/five-listen --dir ./audio_dl
 #   mkdir -p ./audio_dist
-#   for f in ./audio_dl/audio-level-*.tar.gz; do tar -xzf "$f" -C ./audio_dist; done
+#   for f in ./audio_dl/audio-*.tar.gz; do tar -xzf "$f" -C ./audio_dist; done
 #   cp ./audio_dl/manifest.json ./audio_dist/manifest.json
 #
 #   # 2) 高速並行上傳至 Cloudflare R2（帶永久快取標頭，約 2-4 分鐘）
