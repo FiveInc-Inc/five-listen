@@ -1,0 +1,13 @@
+{
+  // 五分聽 FiveListen — Cloudflare Workers + Static Assets (ES Module) 設定
+  // 靜態資源不經過 Worker（run_worker_first 僅限 /api/*），因此靜態流量維持免費無上限。
+  // D1 資料庫 (Variable name: DB) 可直接在 Cloudflare Dashboard -> Settings -> Bindings 綁定 five-listen-d1。
+  "name": "five-listen",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-10-23",
+  "assets": {
+    "directory": "public",
+    "binding": "ASSETS",
+    "run_worker_first": ["/api/*"]
+  }
+}
