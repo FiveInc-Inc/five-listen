@@ -19,18 +19,25 @@ function detectSafari() {
   return /Safari/i.test(ua) && !/Chrome|Chromium|CriOS|Edg|FxiOS|OPR|Android/i.test(ua);
 }
 
+function detectIOS() {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  return /iPhone|iPad|iPod/i.test(ua) || (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1);
+}
+
 export class AudioEngine {
   constructor() {
     this.accent = "us";
     this.rate = 0.95;
     this.voices = [];
-    this.audioManifest = { available: {} };
+    this.audioManifest = { available: {}, baseUrl: "" };
     this.activeAudio = null;
     this._activeUtterance = null;
     this._unlocked = false;
     this._safeDefaultVoiceMode = false;
     this._silentHintShown = false;
     this.isSafari = detectSafari();
+    this.isIOS = detectIOS();
     this.speakSeq = 0;
     this.onStateChange = null;
     this.onSilentHint = null;
@@ -50,7 +57,6 @@ export class AudioEngine {
     };
     refresh();
     window.speechSynthesis.addEventListener?.("voiceschanged", refresh);
-    // Safari 有時不觸發 voiceschanged，延遲再補抓一次
     if (this.isSafari) {
       setTimeout(refresh, 300);
       setTimeout(refresh, 1200);
@@ -61,11 +67,17 @@ export class AudioEngine {
     try {
       const res = await fetch("audio/manifest.json", { cache: "no-store" });
       if (res.ok) {
-        this.audioManifest = await res.json();
+        const data = await res.json();
+        this.audioManifest = { available: {}, baseUrl: "", ...data };
       }
     } catch {
       // 尚未生成預錄音檔屬正常情況，預設使用 Web Speech API
     }
+  }
+
+  _audioUrl(relPath) {
+    const base = (this.audioManifest?.baseUrl || "").replace(/\/+$/, "");
+    return base ? `${base}/${relPath}` : `audio/${relPath}`;
   }
 
   setConfig({ accent, rate }) {
@@ -96,7 +108,7 @@ export class AudioEngine {
 
   getEngineLabel(level) {
     if (this.hasPrebuiltAudio(level)) {
-      return `自然語音 (${this.accent === "uk" ? "英音" : "美音"})`;
+      return `自然語音 MP3 (${this.accent === "uk" ? "英音" : "美音"})`;
     }
     return `系統語音 (${this.accent === "uk" ? "英音" : "美音"})`;
   }
@@ -127,7 +139,8 @@ export class AudioEngine {
   }
 
   _pickVoice(langCode) {
-    if (this._safeDefaultVoiceMode) return null;
+    // iOS 上不強制指定 voice 物件（只靠 utter.lang），避免選到未下載聲線導致第一次同步手勢靜音失敗
+    if (this._safeDefaultVoiceMode || this.isIOS) return null;
     if (!this.voices.length && typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
         this.voices = window.speechSynthesis.getVoices() || [];
@@ -138,14 +151,12 @@ export class AudioEngine {
     if (!this.voices.length) return null;
 
     const lower = langCode.toLowerCase();
-    // 過濾出符合語系（允許 en_US 與 en-US）
     const matches = this.voices.filter((v) => {
       const vl = (v.lang || "").replace("_", "-").toLowerCase();
       return vl === lower || vl.startsWith(lower + "-");
     });
 
     if (this.isSafari) {
-      // Safari 優先選本地穩定聲線（localService !== false），避免選到未下載的雲端壞聲線
       const localMatches = matches.filter((v) => v.localService !== false);
       const pool = localMatches.length ? localMatches : matches;
       const applePreferred =
@@ -321,7 +332,7 @@ export class AudioEngine {
     if (!wordItem) return Promise.resolve(false);
     if (this.hasPrebuiltAudio(wordItem.l)) {
       const seq = ++this.speakSeq;
-      return this._playAudioFile(`audio/${this.accent}/${wordItem.id}.mp3`, rate, seq).catch(() =>
+      return this._playAudioFile(this._audioUrl(`${this.accent}/${wordItem.id}.mp3`), rate, seq).catch(() =>
         this.speakText(wordItem.h, { rate })
       );
     }
@@ -333,7 +344,7 @@ export class AudioEngine {
     if (!wordItem || !wordItem.ex || !wordItem.ex.en) return Promise.resolve(false);
     if (this.hasPrebuiltAudio(wordItem.l)) {
       const seq = ++this.speakSeq;
-      return this._playAudioFile(`audio/${this.accent}/${wordItem.id}_ex.mp3`, rate, seq).catch(() =>
+      return this._playAudioFile(this._audioUrl(`${this.accent}/${wordItem.id}_ex.mp3`), rate, seq).catch(() =>
         this.speakText(wordItem.ex.en, { rate })
       );
     }
