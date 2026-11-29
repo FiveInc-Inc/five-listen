@@ -133,12 +133,12 @@ export class AudioEngine {
     this.speakSeq += 1;
     if (this.activeAudio) {
       try {
+        this.activeAudio.onended = null;
+        this.activeAudio.onerror = null;
         this.activeAudio.pause();
-        this.activeAudio.src = "";
       } catch {
         // ignore
       }
-      this.activeAudio = null;
     }
     if (typeof window !== "undefined" && "speechSynthesis" in window) {
       try {
@@ -152,6 +152,16 @@ export class AudioEngine {
     }
     this._activeUtterance = null;
     this.onStateChange?.(false);
+  }
+
+  _getSharedAudio() {
+    if (!this.activeAudio && typeof Audio !== "undefined") {
+      const el = new Audio();
+      el.preload = "auto";
+      el.playsInline = true;
+      this.activeAudio = el;
+    }
+    return this.activeAudio;
   }
 
   _pickVoice(langCode) {
@@ -197,28 +207,50 @@ export class AudioEngine {
 
   _playAudioFile(url, rate, seq) {
     return new Promise((resolve, reject) => {
-      const audio = new Audio(url);
-      audio.playbackRate = rate;
-      this.activeAudio = audio;
+      const audio = this._getSharedAudio();
+      if (!audio) return reject(new Error("audio_unsupported"));
+
+      try {
+        audio.onended = null;
+        audio.onerror = null;
+        audio.pause();
+      } catch {
+        // ignore
+      }
+
+      audio.src = url;
+      audio.playbackRate = Math.max(0.5, Math.min(2.0, rate));
       this.onStateChange?.(true);
 
+      let settled = false;
       const cleanup = () => {
-        if (this.activeAudio === audio) this.activeAudio = null;
+        audio.onended = null;
+        audio.onerror = null;
         this.onStateChange?.(false);
       };
 
       audio.onended = () => {
+        if (settled) return;
+        settled = true;
         cleanup();
         resolve(this.speakSeq === seq);
       };
       audio.onerror = () => {
+        if (settled) return;
+        settled = true;
         cleanup();
         reject(new Error("audio_file_unavailable"));
       };
-      audio.play().catch((err) => {
-        cleanup();
-        reject(err);
-      });
+
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === "function") {
+        playPromise.catch((err) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(err);
+        });
+      }
     });
   }
 

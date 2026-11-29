@@ -1,6 +1,5 @@
 {
-  "baseUrl": "https://five-listen-audio.fiveinc.studio",
-  "remoteManifestUrl": "https://five-listen-audio.fiveinc.studio/manifest.json",
+  "baseUrl": "",
   "available": {
     "us": [],
     "uk": []

@@ -1,13 +1,14 @@
 {
   // 五分聽 FiveListen — Cloudflare Workers + Static Assets (ES Module) 設定
-  // 靜態資源不經過 Worker（run_worker_first 僅限 /api/*），因此靜態流量維持免費無上限。
+  // 靜態資源（HTML / CSS / JS / 6 級詞庫 JSON）不經過 Worker，流量免費無上限。
+  // 僅 /api/*（D1 同步）與 /audio/*（R2 真人語音 MP3）由 Worker 處理。
   "name": "five-listen",
   "main": "src/worker.js",
   "compatibility_date": "2026-10-23",
   "assets": {
     "directory": "public",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": ["/api/*", "/audio/*"]
   },
   "d1_databases": [
     {
@@ -17,4 +18,6 @@
       "migrations_dir": "migrations"
     }
   ]
+  // 建立 R2 Bucket「five-listen-audio」後，可在此或 Dashboard Bindings 綁定：
+  // "r2_buckets": [{ "binding": "AUDIO_BUCKET", "bucket_name": "five-listen-audio" }]
 }

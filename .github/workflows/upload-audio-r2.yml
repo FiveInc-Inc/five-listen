@@ -1,0 +1,109 @@
+name: 上傳預錄神經語音 MP3 至 Cloudflare R2
+
+on:
+  workflow_dispatch:
+    inputs:
+      bucket_name:
+        description: "Cloudflare R2 Bucket 名稱"
+        required: true
+        default: "five-listen-audio"
+      accents:
+        description: "要上傳的口音（both = 美音＋英音全部 21,504 檔；us = 僅美音 10,752 檔）"
+        required: true
+        type: choice
+        default: "both"
+        options:
+          - both
+          - us
+          - uk
+
+jobs:
+  upload-r2:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 檢查必要 Secrets
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          if [ -z "$R2_ACCOUNT_ID" ] || [ -z "$R2_ACCESS_KEY_ID" ] || [ -z "$R2_SECRET_ACCESS_KEY" ]; then
+            echo "::error::請先在 GitHub Repo Settings -> Secrets and variables -> Actions 設定 R2_ACCOUNT_ID、R2_ACCESS_KEY_ID、R2_SECRET_ACCESS_KEY"
+            exit 1
+          fi
+
+      - name: 簽出 audio-packs 預錄語音分支
+        uses: actions/checkout@v4
+        with:
+          ref: audio-packs
+          fetch-depth: 1
+          path: audio_dl
+
+      - name: 安裝 rclone
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rclone
+
+      - name: 解壓指定口音的 MP3 並產生同網域 manifest.json
+        env:
+          ACCENTS: ${{ inputs.accents }}
+        run: |
+          mkdir -p audio_dist
+          if [ "$ACCENTS" = "both" ] || [ "$ACCENTS" = "us" ]; then
+            for f in audio_dl/audio-us-level-*.tar.gz; do
+              tar -xzf "$f" -C audio_dist
+            done
+          fi
+          if [ "$ACCENTS" = "both" ] || [ "$ACCENTS" = "uk" ]; then
+            for f in audio_dl/audio-uk-level-*.tar.gz; do
+              tar -xzf "$f" -C audio_dist
+            done
+          fi
+
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          acc = os.environ["ACCENTS"]
+          avail = {
+              "us": [1, 2, 3, 4, 5, 6] if acc in ("both", "us") else [],
+              "uk": [1, 2, 3, 4, 5, 6] if acc in ("both", "uk") else [],
+          }
+          Path("audio_dist/manifest.json").write_text(
+              json.dumps({"baseUrl": "", "available": avail}, ensure_ascii=False, indent=2),
+              encoding="utf-8",
+          )
+          PY
+          echo "準備上傳 MP3 數量：$(find audio_dist -name '*.mp3' | wc -l)"
+
+      - name: 高速並行上傳至 Cloudflare R2
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          BUCKET_NAME: ${{ inputs.bucket_name }}
+        run: |
+          mkdir -p ~/.config/rclone
+          cat > ~/.config/rclone/rclone.conf <<EOF
+          [r2]
+          type = s3
+          provider = Cloudflare
+          access_key_id = ${R2_ACCESS_KEY_ID}
+          secret_access_key = ${R2_SECRET_ACCESS_KEY}
+          endpoint = https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com
+          acl = private
+          no_check_bucket = true
+          EOF
+
+          rclone copy audio_dist "r2:${BUCKET_NAME}" \
+            --exclude "manifest.json" \
+            --header-upload "Cache-Control: public, max-age=31536000, immutable" \
+            --transfers 48 \
+            --checkers 48 \
+            --fast-list \
+            --stats 15s
+
+          rclone copyto audio_dist/manifest.json "r2:${BUCKET_NAME}/manifest.json" \
+            --header-upload "Cache-Control: public, max-age=300" \
+            --header-upload "Content-Type: application/json; charset=utf-8"
+
+          echo "全部完成！請確認 five-listen Worker 已綁定 R2 Bucket (Variable name: AUDIO_BUCKET -> ${BUCKET_NAME})。"

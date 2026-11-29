@@ -1,4 +1,4 @@
-const CACHE_NAME = "fivelisten-v5";
+const CACHE_NAME = "fivelisten-v6";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -37,7 +37,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname.startsWith("/api/") || url.pathname.endsWith("audio/manifest.json")) return;
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/audio/")) return;
 
   // Stale-while-revalidate for JSON data & static assets
   event.respondWith(
