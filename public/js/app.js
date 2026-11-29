@@ -1309,6 +1309,69 @@ function bindEvents() {
     });
   };
 
+  // 完整開源授權與版權聲明彈窗（含 ECDICT 原始 MIT License 條文）
+  const openLicensesBtn = $("btn-open-licenses");
+  if (openLicensesBtn) {
+    openLicensesBtn.onclick = () => {
+      openModal(
+        "開源授權與完整版權條款",
+        `
+          <div class="license-section">
+            <h4>1. 大考中心《高中英文參考詞彙表（111 學年度起適用）》</h4>
+            <p>著作權屬財團法人大學入學考試中心基金會所有，僅供非營利目的使用，轉載註明出處；本網站僅引用詞目、詞性與級別索引，全功能免費且無廣告。</p>
+          </div>
+          <div class="license-section">
+            <h4>2. ECDICT（音標與中文釋義）— MIT License</h4>
+            <p>
+              專案連結：<a href="https://github.com/skywind3000/ECDICT" target="_blank" rel="noopener noreferrer">github.com/skywind3000/ECDICT</a>（作者：Linwei / skywind3000）
+            </p>
+            <pre class="license-pre">MIT License
+
+Copyright (c) 2025 Linwei
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.</pre>
+          </div>
+          <div class="license-section">
+            <h4>3. Tatoeba Project（生活雙語例句）— CC BY 2.0 FR</h4>
+            <p>
+              來源：<a href="https://tatoeba.org/" target="_blank" rel="noopener noreferrer">tatoeba.org</a>，依
+              <a href="https://creativecommons.org/licenses/by/2.0/fr/" target="_blank" rel="noopener noreferrer">Creative Commons Attribution 2.0 France (CC BY 2.0 FR)</a> 授權使用。
+            </p>
+          </div>
+          <div class="license-section">
+            <h4>4. OpenCC（繁體中文用語轉換）— Apache License 2.0</h4>
+            <p>
+              專案連結：<a href="https://github.com/BYVoid/OpenCC" target="_blank" rel="noopener noreferrer">github.com/BYVoid/OpenCC</a>（資料建置階段透過 <code>s2twp</code> 轉換為台灣用語）。
+            </p>
+          </div>
+          <div class="license-section" style="margin-bottom: 0;">
+            <h4>5. 五分聽 FiveListen 程式碼 — MIT License</h4>
+            <p>
+              開源專案：<a href="https://github.com/FiveInc-Inc/five-listen" target="_blank" rel="noopener noreferrer">github.com/FiveInc-Inc/five-listen</a>（Copyright &copy; 2026 FiveInc-Inc）。
+            </p>
+          </div>
+        `,
+        "FLM-LICENSE"
+      );
+    };
+  }
+
   // 複製 LINE 自動跳轉外部瀏覽器連結
   const shareLineBtn = $("btn-share-line");
   if (shareLineBtn) {

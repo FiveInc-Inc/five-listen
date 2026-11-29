@@ -43,6 +43,7 @@ export const SCREEN_CATALOG = [
 
   // 彈窗與覆蓋層
   { group: "彈窗與覆蓋層", code: "FLM-WORD", name: "單字詳情與發音彈窗", target: "openWordDetail()" },
+  { group: "彈窗與覆蓋層", code: "FLM-LICENSE", name: "開源授權與完整版權條款彈窗", target: "#btn-open-licenses modal" },
   { group: "彈窗與覆蓋層", code: "FLM-LINE-SHARE", name: "LINE 分享連結複製彈窗", target: "#btn-share-line modal" },
   { group: "彈窗與覆蓋層", code: "FLM-CONFIRM-SYNC", name: "解除跨裝置同步確認視窗", target: "#btn-sync-unlink confirm" },
   { group: "彈窗與覆蓋層", code: "FLM-CONFIRM-RESET", name: "清除本機進度確認視窗", target: "#btn-reset-progress confirm" },

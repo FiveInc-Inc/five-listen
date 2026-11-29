@@ -1548,6 +1548,45 @@ body.quiz-viewport-lock .choice-btn {
   margin: 4px 0;
 }
 
+.attribution-box a,
+.license-section a {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.license-section {
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+  line-height: 1.6;
+  margin-bottom: 14px;
+}
+
+.license-section h4 {
+  margin: 0 0 4px;
+  font-size: 0.92rem;
+  color: var(--ink);
+}
+
+.license-section p {
+  margin: 4px 0;
+}
+
+.license-pre {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .empty-state {
   text-align: center;
   padding: 36px 16px;

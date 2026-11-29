@@ -87,6 +87,7 @@ npm run check
 ## 著作權與資料來源聲明（非營利使用）
 
 - **詞彙分級表**：依據財團法人大學入學考試中心基金會《高中英文參考詞彙表（111 學年度起適用）》。原詞彙表著作權屬大考中心基金會所有，**僅供非營利目的使用，轉載註明出處**；若欲作營利使用，應事前經大考中心書面授權。
-- **音標與繁體中文釋義**：參考自 [ECDICT](https://github.com/skywind3000/ECDICT)（MIT License），並經 OpenCC (`s2twp`) 轉換為台灣繁體中文與人工精煉。
-- **自然雙語例句**：參考自 [Tatoeba Project](https://tatoeba.org/)（CC BY 2.0 FR）。
-- **本專案程式碼**：採 MIT License 開源釋出。
+- **音標與繁體中文釋義**：參考自 [ECDICT](https://github.com/skywind3000/ECDICT)（Copyright (c) 2025 Linwei / `skywind3000`，MIT License），並經 [OpenCC](https://github.com/BYVoid/OpenCC)（Apache-2.0，`s2twp`）轉換為台灣繁體中文與精煉。
+- **自然雙語例句**：參考自 [Tatoeba Project](https://tatoeba.org/)（[CC BY 2.0 FR](https://creativecommons.org/licenses/by/2.0/fr/)）。
+- **第三方完整授權條文**：見 [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md)。
+- **本專案程式碼**：採 MIT License 開源釋出（見 [`LICENSE`](LICENSE)）。

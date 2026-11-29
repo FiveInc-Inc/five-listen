@@ -28,7 +28,7 @@
 
 ---
 
-## 完整對照表（21 項）
+## 完整對照表（22 項）
 
 ### 主畫面與子狀態（`FL-*`）
 
@@ -57,6 +57,7 @@
 | 編碼 | 彈窗名稱 | 對應位置／觸發來源 |
 |---|---|---|
 | `FLM-WORD` | 單字詳情與發音彈窗 | `openWordDetail()` |
+| `FLM-LICENSE` | 開源授權與完整版權條款彈窗 | `#btn-open-licenses` 彈窗 |
 | `FLM-LINE-SHARE` | LINE 分享連結複製彈窗 | `#btn-share-line` fallback modal |
 | `FLM-CONFIRM-SYNC` | 解除跨裝置同步確認視窗 | `#btn-sync-unlink` 確認對話框 |
 | `FLM-CONFIRM-RESET` | 清除本機進度確認視窗 | `#btn-reset-progress` 確認對話框 |

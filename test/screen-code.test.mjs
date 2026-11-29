@@ -34,4 +34,7 @@ test("resolveScreenInfo resolves base views, sub-states, and modal overlays accu
 
   const libModal = resolveScreenInfo({ tab: "library", libraryFilter: "mistakes", modalCode: "FLM-WORD", inAppBanner: true });
   assert.equal(libModal.codeText, "FL-LIB-02 / FLM-INAPP / FLM-WORD");
+
+  const licenseModal = resolveScreenInfo({ tab: "home", modalCode: "FLM-LICENSE" });
+  assert.equal(licenseModal.codeText, "FL-HOME / FLM-LICENSE");
 });

@@ -25,5 +25,8 @@ Note on Third-Party Data Assets (public/data/*):
 - Word list & leveling follow the High School English Reference Vocabulary List
   (111 academic year edition) by the College Entrance Examination Center (CEEC),
   for non-profit educational use only with attribution.
-- Phonetics and Chinese definitions are derived from ECDICT (MIT License).
-- Example sentences are derived from Tatoeba Project (CC BY 2.0 FR).
+- Phonetics and Chinese definitions are derived from ECDICT
+  (https://github.com/skywind3000/ECDICT, Copyright (c) 2025 Linwei, MIT License).
+- Example sentences are derived from Tatoeba Project
+  (https://tatoeba.org/, CC BY 2.0 FR).
+- See THIRD_PARTY_LICENSES.md for full upstream copyright notices and license texts.
