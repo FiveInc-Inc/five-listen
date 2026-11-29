@@ -9,8 +9,8 @@
 #   3. 本機安裝 rclone（brew install rclone / apt install rclone）並設定 R2 remote（例如名稱 r2）
 #
 # 用法：
-#   # 1) 從 GitHub Release audio-v1 下載壓縮檔並解壓到 ./audio_dist
-#   gh release download audio-v1 --repo FiveInc-Inc/five-listen --dir ./audio_dl
+#   # 1) 從獨立語音分支 audio-packs 下載壓縮檔並解壓到 ./audio_dist
+#   git clone --depth 1 --branch audio-packs https://github.com/FiveInc-Inc/five-listen.git ./audio_dl
 #   mkdir -p ./audio_dist
 #   for f in ./audio_dl/audio-*.tar.gz; do tar -xzf "$f" -C ./audio_dist; done
 #   cp ./audio_dl/manifest.json ./audio_dist/manifest.json

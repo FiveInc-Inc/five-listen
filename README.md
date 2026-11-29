@@ -51,9 +51,9 @@ npm run check
 - **啟用預錄 MP3（推薦，iPhone 靜音模式／LINE／Android 全裝置 100% 有聲）**：
   1. 在 Cloudflare R2 建立 Bucket（例如 `five-listen-audio`）。
   2. 在該 Bucket 的 **Settings → Public access → Custom Domains** 綁定一層子網域 **`five-listen-audio.fiveinc.studio`**（注意：使用一層子網域可直接免費套用 Cloudflare Universal SSL），並在 `fiveinc.studio` 的 Workers Routes 確認 `five-listen-audio.fiveinc.studio/*` 設為 **`None`**。
-  3. 從本專案 GitHub Release **`audio-v1`** 下載全 6 級美音＋英音壓縮檔並執行一鍵上傳腳本：
+  3. 從本專案獨立語音分支 **`audio-packs`**（不影響 `main` 體積）下載全 6 級美音＋英音壓縮檔並執行一鍵上傳腳本：
      ```bash
-     gh release download audio-v1 --repo FiveInc-Inc/five-listen --dir ./audio_dl
+     git clone --depth 1 --branch audio-packs https://github.com/FiveInc-Inc/five-listen.git ./audio_dl
      mkdir -p ./audio_dist
      for f in ./audio_dl/audio-*.tar.gz; do tar -xzf "$f" -C ./audio_dist; done
      cp ./audio_dl/manifest.json ./audio_dist/manifest.json
