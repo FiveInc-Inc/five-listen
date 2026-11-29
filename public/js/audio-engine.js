@@ -67,13 +67,13 @@ export class AudioEngine {
 
   async _loadManifest() {
     try {
-      const res = await fetch("audio/manifest.json", { cache: "no-store" });
+      const res = await fetch("audio/manifest.json");
       if (res.ok) {
         const data = await res.json();
         this.audioManifest = { available: {}, baseUrl: "", ...data };
         if (data.remoteManifestUrl) {
           try {
-            const remoteRes = await fetch(data.remoteManifestUrl, { cache: "no-cache" });
+            const remoteRes = await fetch(data.remoteManifestUrl);
             if (remoteRes.ok) {
               const remoteData = await remoteRes.json();
               this.audioManifest = {
@@ -98,7 +98,46 @@ export class AudioEngine {
     return base ? `${base}/${relPath}` : `audio/${relPath}`;
   }
 
-  /** 預載 MP3 至記憶體 Blob（通勤連播消除網路等待與重複下載） */
+  async _fetchAudioBlobWithDiskCache(url) {
+    const AUDIO_CACHE = "fivelisten-audio-v1";
+    let diskCache = null;
+
+    // 1. 優先讀取裝置本機持久 Cache Storage（重開 App / 隔天複習也不會打 Cloudflare）
+    if (typeof caches !== "undefined" && typeof caches.open === "function") {
+      try {
+        diskCache = await caches.open(AUDIO_CACHE);
+        const hit = await diskCache.match(url);
+        if (hit && hit.ok) {
+          return await hit.blob();
+        }
+      } catch {
+        diskCache = null;
+      }
+    }
+
+    // 2. 走瀏覽器 HTTP Disk Cache (max-age=31536000, immutable) -> 未命中才向網路下載一次
+    const res = await fetch(url, { cache: "force-cache" });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+    // 3. 背景寫入本機持久 Cache Storage（保留上限 600 個 MP3，約 8-10 MB）
+    if (diskCache && typeof res.clone === "function") {
+      try {
+        await diskCache.put(url, res.clone());
+        if (typeof diskCache.keys === "function") {
+          const keys = await diskCache.keys();
+          if (keys.length > 600) {
+            const excess = keys.slice(0, keys.length - 550);
+            await Promise.all(excess.map((k) => diskCache.delete(k)));
+          }
+        }
+      } catch {
+        // 無痕模式或配額滿時靜默略過
+      }
+    }
+    return await res.blob();
+  }
+
+  /** 預載 MP3 至記憶體 Blob 與裝置本機快取（通勤連播消除網路等待與重複請求） */
   prefetchUrl(url) {
     if (typeof fetch !== "function" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
       return Promise.resolve(url);
@@ -112,11 +151,7 @@ export class AudioEngine {
     }
 
     const entry = { blobUrl: null, promise: null };
-    entry.promise = fetch(url)
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.blob();
-      })
+    entry.promise = this._fetchAudioBlobWithDiskCache(url)
       .then((blob) => {
         const blobUrl = URL.createObjectURL(blob);
         entry.blobUrl = blobUrl;

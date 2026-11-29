@@ -192,3 +192,66 @@ test("AudioEngine prefetches MP3 into Blob cache and replays cached Blob cleanly
   }
 });
 
+test("AudioEngine persists MP3 in Cache Storage and skips network fetch on repeat visits", async () => {
+  const networkCalls = [];
+  const diskStore = new Map();
+
+  const fakeCache = {
+    async match(url) {
+      const hit = diskStore.get(url);
+      return hit ? hit.clone() : undefined;
+    },
+    async put(url, res) {
+      diskStore.set(url, res.clone());
+    },
+    async keys() {
+      return Array.from(diskStore.keys());
+    },
+    async delete(key) {
+      diskStore.delete(key);
+    },
+  };
+
+  const origFetch = globalThis.fetch;
+  const origCaches = globalThis.caches;
+  const origCreateObjectURL = URL.createObjectURL;
+
+  globalThis.caches = {
+    async open(name) {
+      assert.equal(name, "fivelisten-audio-v1");
+      return fakeCache;
+    },
+  };
+  globalThis.fetch = async (url, opts) => {
+    if (String(url).endsWith(".mp3")) {
+      networkCalls.push({ url, cache: opts?.cache });
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 200,
+        headers: { "Content-Type": "audio/mpeg", "Cache-Control": "public, max-age=31536000, immutable" },
+      });
+    }
+    return new Response(JSON.stringify({ available: { us: [1] }, baseUrl: "/audio" }), { status: 200 });
+  };
+  let idx = 0;
+  URL.createObjectURL = () => `blob:https://five-listen.test/disk-${++idx}`;
+
+  try {
+    // 第一次開啟頁面：下載一次並存入 fivelisten-audio-v1
+    const engine1 = new AudioEngine();
+    const url1 = await engine1.prefetchUrl("/audio/us/L1-0001.mp3");
+    assert.ok(url1.startsWith("blob:"));
+    assert.equal(networkCalls.length, 1);
+    assert.equal(networkCalls[0].cache, "force-cache");
+
+    // 模擬重開 App（全新 AudioEngine 實例，RAM _blobCache 為空）：應直接命中本機 Cache Storage，0 次網路請求
+    const engine2 = new AudioEngine();
+    const url2 = await engine2.prefetchUrl("/audio/us/L1-0001.mp3");
+    assert.ok(url2.startsWith("blob:"));
+    assert.equal(networkCalls.length, 1, "重開 App 重播同一單字應讀取手機本機快取，不應再打 Cloudflare");
+  } finally {
+    globalThis.fetch = origFetch;
+    globalThis.caches = origCaches;
+    URL.createObjectURL = origCreateObjectURL;
+  }
+});
+

@@ -54,12 +54,12 @@ async function handleAudioRequest(request, env, ctx, pathname) {
   const isManifest = key === "manifest.json";
   const rangeHeader = request.headers.get("Range");
 
-  // 對非 Range 的完整 MP3 / manifest 優先查 Cloudflare Edge Cache（省 R2 Class B 讀取）
+  // 優先查 Cloudflare Edge Cache（省 R2 Class B 讀取；含 206 Range 探測也能直接從快取切片）
   const cache = typeof caches !== "undefined" ? caches.default : null;
-  const cacheKey = cache && !rangeHeader && request.method === "GET" ? new Request(request.url, { method: "GET" }) : null;
-  if (cacheKey) {
-    const cached = await cache.match(cacheKey);
-    if (cached) return cached;
+  const cacheKey = cache && request.method === "GET" ? new Request(request.url, { method: "GET" }) : null;
+  const cachedFull = cacheKey ? await cache.match(cacheKey) : null;
+  if (cachedFull && !rangeHeader) {
+    return cachedFull;
   }
 
   const headers = new Headers();
@@ -70,11 +70,30 @@ async function handleAudioRequest(request, env, ctx, pathname) {
   );
   headers.set(
     "Cache-Control",
-    isManifest ? "public, max-age=300" : "public, max-age=31536000, immutable"
+    isManifest ? "public, max-age=3600" : "public, max-age=31536000, immutable"
   );
 
   // iOS Safari 播 MP3 常先送 Range: bytes=0-1 探測
   if (rangeHeader && !isManifest) {
+    if (cachedFull) {
+      const buf = await cachedFull.arrayBuffer();
+      const parsed = parseByteRange(rangeHeader, buf.byteLength);
+      if (!parsed) {
+        return new Response("Range Not Satisfiable", {
+          status: 416,
+          headers: { "Content-Range": `bytes */${buf.byteLength}` },
+        });
+      }
+      headers.set("Content-Range", `bytes ${parsed.start}-${parsed.end}/${buf.byteLength}`);
+      headers.set("Content-Length", String(parsed.length));
+      const etag = cachedFull.headers.get("ETag");
+      if (etag) headers.set("ETag", etag);
+      return new Response(request.method === "HEAD" ? null : buf.slice(parsed.start, parsed.end + 1), {
+        status: 206,
+        headers,
+      });
+    }
+
     const headObj = await env.AUDIO_BUCKET.head(key);
     if (!headObj) return new Response("Not Found", { status: 404 });
 
