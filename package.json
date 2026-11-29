@@ -8,6 +8,6 @@
     "dev": "python3 -m http.server 4173 --directory public",
     "verify-data": "node scripts/verify_dataset.mjs",
     "test": "node --test test/*.test.mjs",
-    "check": "npm run verify-data && npm test && node --check public/js/app.js && node --check public/js/audio-engine.js && node --check public/js/data-store.js && node --check public/js/quiz-engine.js && node --check public/js/srs.js && node --check public/js/storage.js"
+    "check": "npm run verify-data && npm test && node --check public/js/app.js && node --check public/js/audio-engine.js && node --check public/js/browser-guard.js && node --check public/js/data-store.js && node --check public/js/quiz-engine.js && node --check public/js/srs.js && node --check public/js/storage.js"
   }
 }

@@ -3,6 +3,7 @@
  */
 
 import { AudioEngine, waitMs } from "./audio-engine.js";
+import { buildAndroidIntentUrl, buildLineShareUrl, detectInAppBrowser } from "./browser-guard.js";
 import { DataStore } from "./data-store.js";
 import { buildBlindChoices, buildContextChoices, maskExampleSentence, shuffle } from "./quiz-engine.js";
 import { buildSessionQueue, computeStats, getMasteryState, reviewCard } from "./srs.js";
@@ -1174,6 +1175,24 @@ function bindEvents() {
     });
   };
 
+  // 複製 LINE 自動跳轉外部瀏覽器連結
+  const shareLineBtn = $("btn-share-line");
+  if (shareLineBtn) {
+    shareLineBtn.onclick = async () => {
+      const shareUrl = buildLineShareUrl(`${location.origin}${location.pathname}`);
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        showToast("已複製 LINE 分享連結（貼到 LINE 點開會自動跳 Chrome／Safari）");
+      } catch {
+        openModal(
+          "LINE 專用分享連結",
+          `<p style="margin:0 0 10px; color:var(--ink-secondary);">把這個連結貼到 LINE，點開就會自動跳外部瀏覽器播放語音：</p>
+           <input type="text" readonly value="${escapeHtml(shareUrl)}" style="width:100%; padding:10px; border:1px solid var(--border); border-radius:8px; font-family:var(--font-mono); font-size:0.84rem;" onclick="this.select()" />`
+        );
+      }
+    };
+  }
+
   // Modal 關閉
   $("modal-close").onclick = closeModal;
   $("modal-backdrop").onclick = (e) => {
@@ -1201,7 +1220,62 @@ function bindEvents() {
   });
 }
 
+function setupInAppBrowserGuard() {
+  const info = detectInAppBrowser(navigator.userAgent);
+  if (!info.isInApp) return;
+
+  // 若在 LINE 內建瀏覽器開啟且網址尚未帶 openExternalBrowser=1，先嘗試自動導向一次
+  if (info.app === "line") {
+    try {
+      const curUrl = new URL(location.href);
+      if (curUrl.searchParams.get("openExternalBrowser") !== "1" && sessionStorage.getItem("fl_line_redir") !== "1") {
+        sessionStorage.setItem("fl_line_redir", "1");
+        location.replace(buildLineShareUrl(location.href));
+        return;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  const appNames = { line: "LINE", facebook: "Facebook", instagram: "Instagram", wechat: "WeChat" };
+  const appLabel = appNames[info.app] || "App";
+  const banner = $("inapp-banner");
+  if (!banner) return;
+
+  const cleanUrl = `${location.origin}${location.pathname}`;
+  const stepGuide = info.isAndroid
+    ? "Android 內建瀏覽器無法播放系統語音，請點下方按鈕直接用 Chrome 開啟（或點右上角 ⋮ → 以其他瀏覽器開啟）。"
+    : "iOS 內建瀏覽器會阻擋語音播放，請點右下角（或右上角）選單 → 選擇「以預設瀏覽器開啟」使用 Safari 開啟。";
+
+  banner.style.display = "block";
+  banner.innerHTML = `
+    <div class="inapp-banner-inner">
+      <p class="inapp-banner-title">⚠ 目前在 ${escapeHtml(appLabel)} 內建瀏覽器開啟，可能會沒有聲音</p>
+      <p class="inapp-banner-desc">${escapeHtml(stepGuide)}</p>
+      <div class="inapp-banner-actions">
+        ${
+          info.isAndroid
+            ? `<a class="btn btn-sm btn-primary" href="${escapeHtml(buildAndroidIntentUrl(location.href))}" style="text-decoration:none;">🚀 改用外部瀏覽器開啟</a>`
+            : ""
+        }
+        <button id="inapp-copy-btn" class="btn btn-sm" type="button">📋 複製網址手動開啟</button>
+      </div>
+    </div>
+  `;
+
+  $("inapp-copy-btn").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(cleanUrl);
+      showToast("已複製網址，請貼到 Chrome／Safari 開啟");
+    } catch {
+      showToast(`請手動複製：${cleanUrl}`);
+    }
+  };
+}
+
 async function init() {
+  setupInAppBrowserGuard();
   applyHeaderSettings();
   bindEvents();
 

@@ -229,6 +229,42 @@ select:focus-visible {
   background: var(--bg-subtle);
 }
 
+/* ---------- 內建瀏覽器（LINE / FB / IG）跳轉提醒橫幅 ---------- */
+.inapp-banner {
+  background: var(--warm-soft);
+  border-bottom: 1.5px solid color-mix(in srgb, var(--warm) 40%, transparent);
+  color: var(--ink);
+}
+
+.inapp-banner-inner {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.inapp-banner-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 800;
+  color: var(--warm);
+}
+
+.inapp-banner-desc {
+  margin: 0;
+  font-size: 0.84rem;
+  color: var(--ink);
+  line-height: 1.5;
+}
+
+.inapp-banner-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 /* ---------- 主內容容器 ---------- */
 .app-main {
   max-width: 780px;
