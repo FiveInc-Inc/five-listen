@@ -1,0 +1,7 @@
+.DS_Store
+node_modules/
+__pycache__/
+*.pyc
+public/audio/*.mp3
+public/audio/us/
+public/audio/uk/

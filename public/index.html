@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW" data-theme="paper">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>五分聽 FiveListen｜高中英文 6000 單英聽訓練</title>
+  <meta name="description" content="五分聽 FiveListen 是非營利開源的高中英文詞彙英聽練習工具，完整收錄大考中心 111 學年度起適用 6 級 5,862 詞條，支援盲聽辨義、短句語境聽解、通勤磨耳朵自動連播與遺忘曲線複習。" />
+  <link rel="canonical" href="https://five-listen.fiveinc.studio/" />
+  <meta name="theme-color" content="#0F6B6E" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="五分聽" />
+  <link rel="icon" type="image/svg+xml" href="icons/icon.svg" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@500;700;800&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles/app.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <img class="brand-icon" src="icons/icon.svg" alt="五分聽 FiveListen 圖示" width="34" height="34" />
+        <div class="brand-text">
+          <h1 class="brand-title">五分聽</h1>
+          <span class="brand-sub">FiveListen · CEEC 111</span>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <button id="btn-accent" class="ctrl-pill" type="button" title="切換美音／英音">美音 US</button>
+        <button id="btn-rate" class="ctrl-pill" type="button" title="切換語速">0.95x</button>
+        <button id="btn-theme" class="ctrl-pill" type="button" title="切換日間／夜間／電子紙">宣紙</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <!-- ==================== 1. 首頁：今日五分鐘 ==================== -->
+    <section id="view-home" class="view-panel active" aria-label="今日五分鐘首頁">
+      <div class="hero-card">
+        <div class="hero-top">
+          <div>
+            <p class="hero-greeting">每天 5 分鐘，用耳朵把單字記進直覺</p>
+            <h2 class="hero-heading" id="home-headline">準備好練英聽了嗎？</h2>
+            <p class="hero-desc" id="home-subtitle">大考中心 111 詞彙表全 6 級 · 5,862 詞條</p>
+          </div>
+          <div class="streak-badge" aria-label="連續練習天數">
+            <span class="streak-num" id="home-streak">0</span>
+            <span class="streak-lbl">連續天數</span>
+          </div>
+        </div>
+
+        <div class="kpi-row">
+          <div class="kpi-box">
+            <div class="kpi-val" id="kpi-due">0</div>
+            <div class="kpi-lbl">今日到期複習</div>
+          </div>
+          <div class="kpi-box">
+            <div class="kpi-val" id="kpi-mistakes">0</div>
+            <div class="kpi-lbl">錯題本待攻克</div>
+          </div>
+          <div class="kpi-box">
+            <div class="kpi-val" id="kpi-mastered">0</div>
+            <div class="kpi-lbl">已精熟單字</div>
+          </div>
+        </div>
+
+        <div class="goal-bar-wrap">
+          <div class="goal-bar-head">
+            <span>今日複習進度</span>
+            <strong id="home-goal-text">0 / 20 題</strong>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="home-goal-fill" style="width: 0%"></div>
+          </div>
+        </div>
+
+        <div class="scope-strip" id="home-scope-strip" role="tablist" aria-label="練習級別範圍">
+          <button class="chip active" data-scope="l14" type="button">英聽核心 L1–L4</button>
+          <button class="chip" data-scope="1" type="button">Level 1</button>
+          <button class="chip" data-scope="2" type="button">Level 2</button>
+          <button class="chip" data-scope="3" type="button">Level 3</button>
+          <button class="chip" data-scope="4" type="button">Level 4</button>
+          <button class="chip" data-scope="5" type="button">Level 5</button>
+          <button class="chip" data-scope="6" type="button">Level 6</button>
+          <button class="chip" data-scope="stress" type="button">重音動名 v./n.</button>
+          <button class="chip" data-scope="mistakes" type="button">只練錯題</button>
+          <button class="chip" data-scope="all" type="button">全部 6 級</button>
+        </div>
+
+        <div class="mode-grid">
+          <button id="start-blind-btn" class="mode-btn primary" type="button">
+            <span class="mode-ico" aria-hidden="true">🎧</span>
+            <span>
+              <span class="mode-name">盲聽四選一</span>
+              <span class="mode-sub">先聽音不看字，建立聽覺反射</span>
+            </span>
+          </button>
+
+          <button id="start-context-btn" class="mode-btn" type="button">
+            <span class="mode-ico" aria-hidden="true">💬</span>
+            <span>
+              <span class="mode-name">短句語境聽解</span>
+              <span class="mode-sub">聽整句生活例句，辨識連音與重音</span>
+            </span>
+          </button>
+
+          <button id="start-commute-btn" class="mode-btn" type="button">
+            <span class="mode-ico" aria-hidden="true">🚶</span>
+            <span>
+              <span class="mode-name">通勤磨耳朵</span>
+              <span class="mode-sub">免看螢幕自動連播：英→停→例句→中</span>
+            </span>
+          </button>
+
+          <button id="open-mistakes-btn" class="mode-btn" type="button">
+            <span class="mode-ico" aria-hidden="true">📌</span>
+            <span>
+              <span class="mode-name">錯題與詞庫探索</span>
+              <span class="mode-sub">檢視弱點詞、搜尋 5,862 字與附錄</span>
+            </span>
+          </button>
+        </div>
+      </div>
+
+      <section class="card" style="margin-top: 14px;" aria-label="各級精熟進度">
+        <div class="section-head">
+          <h3 class="section-title">六級分層攻略進度</h3>
+          <span class="section-meta" id="audio-engine-badge">系統語音</span>
+        </div>
+        <div class="level-list" id="home-level-list"></div>
+      </section>
+
+      <section class="card attribution-box" style="margin-top: 14px;" aria-label="資料來源與授權說明">
+        <div class="section-head" style="margin-bottom: 6px;">
+          <h3 class="section-title">非營利授權與資料出處</h3>
+        </div>
+        <p id="attr-ceec">詞彙分級依據：財團法人大學入學考試中心基金會《高中英文參考詞彙表（111 學年度起適用）》（著作權屬大考中心所有，僅供非營利學習用途）。</p>
+        <p id="attr-ecdict">音標與繁體中文釋義參考自 ECDICT（MIT License）並轉換為台灣用語；雙語短句參考自 Tatoeba Project（CC BY 2.0 FR）。</p>
+        <p>學習進度僅儲存於你的瀏覽器本機，不收集任何個人資料，可至「詞庫」頁隨時匯出 JSON 備份。</p>
+      </section>
+    </section>
+
+    <!-- ==================== 2. 盲聽四選一 ==================== -->
+    <section id="view-blind" class="view-panel" aria-label="盲聽四選一練習">
+      <div class="quiz-header">
+        <button id="blind-back-btn" class="btn btn-sm" type="button">← 回首頁</button>
+        <span class="quiz-progress-text" id="blind-progress">1 / 15</span>
+        <span class="section-meta" id="blind-scope-label">L1–L4</span>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="blind-bar" style="width: 0%"></div>
+      </div>
+
+      <div id="blind-stage-wrap">
+        <div class="audio-stage">
+          <div class="stage-pill" id="blind-tag">盲聽模式 · 先聽不看字</div>
+          <div>
+            <button id="blind-play-btn" class="play-orb" type="button" aria-label="播放單字發音">
+              <span class="wave-bars" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span>
+              </span>
+            </button>
+          </div>
+          <p class="section-meta" id="blind-hint-line">點擊聲波重播（快捷鍵 Space）</p>
+          <div class="audio-actions">
+            <button id="blind-slow-btn" class="btn btn-sm" type="button">🐢 慢速 0.75x</button>
+            <button id="blind-clue-btn" class="btn btn-sm" type="button">💡 提示詞性與字首</button>
+          </div>
+        </div>
+
+        <div class="choices-grid" id="blind-choices" role="radiogroup" aria-label="中文釋義選項"></div>
+
+        <div id="blind-reveal" class="reveal-card" style="display: none;"></div>
+      </div>
+
+      <div id="blind-summary" class="card" style="display: none; margin-top: 14px;"></div>
+    </section>
+
+    <!-- ==================== 3. 短句語境聽解 ==================== -->
+    <section id="view-context" class="view-panel" aria-label="短句語境聽解練習">
+      <div class="quiz-header">
+        <button id="context-back-btn" class="btn btn-sm" type="button">← 回首頁</button>
+        <span class="quiz-progress-text" id="context-progress">1 / 15</span>
+        <span class="section-meta" id="context-scope-label">L1–L4</span>
+      </div>
+      <div class="progress-track">
+        <div class="progress-fill" id="context-bar" style="width: 0%"></div>
+      </div>
+
+      <div id="context-stage-wrap">
+        <div class="audio-stage">
+          <div class="stage-pill" id="context-tag">短句語境 · 聽出空格裡的關鍵詞</div>
+          <div>
+            <button id="context-play-btn" class="play-orb" type="button" aria-label="播放整句英文例句">
+              <span class="wave-bars" aria-hidden="true">
+                <span></span><span></span><span></span><span></span><span></span>
+              </span>
+            </button>
+          </div>
+          <p class="context-sentence" id="context-sentence-box">載入例句中…</p>
+          <div class="audio-actions">
+            <button id="context-slow-btn" class="btn btn-sm" type="button">🐢 慢速整句</button>
+            <button id="context-word-only-btn" class="btn btn-sm" type="button">🔊 單聽目標字</button>
+          </div>
+        </div>
+
+        <div class="choices-grid" id="context-choices" role="radiogroup" aria-label="英文單字選項"></div>
+
+        <div id="context-reveal" class="reveal-card" style="display: none;"></div>
+      </div>
+
+      <div id="context-summary" class="card" style="display: none; margin-top: 14px;"></div>
+    </section>
+
+    <!-- ==================== 4. 通勤磨耳朵 ==================== -->
+    <section id="view-commute" class="view-panel" aria-label="通勤磨耳朵自動連播">
+      <div class="commute-stage">
+        <span class="commute-phase" id="commute-phase">準備就緒 · 免看螢幕連播</span>
+        <h2 class="commute-word" id="commute-word">FiveListen</h2>
+        <p class="commute-ipa" id="commute-ipa">點擊下方播放鍵開始磨耳朵</p>
+        <p class="commute-zh" id="commute-zh">先聽英文 → 停頓回想 → 例句 → 中文提示</p>
+        <p class="commute-ex" id="commute-ex"></p>
+        <p class="commute-ex-zh" id="commute-ex-zh"></p>
+
+        <div class="commute-controls">
+          <button id="commute-prev-btn" class="commute-round-btn" type="button" aria-label="上一個單字">⏮</button>
+          <button id="commute-toggle-btn" class="commute-round-btn main" type="button" aria-label="開始或暫停連播">▶</button>
+          <button id="commute-next-btn" class="commute-round-btn" type="button" aria-label="下一個單字">⏭</button>
+        </div>
+
+        <p class="section-meta" style="margin-top: 14px;" id="commute-counter">0 / 0 · 睡眠定時：未設定</p>
+      </div>
+
+      <section class="card" style="margin-top: 14px;">
+        <div class="section-head">
+          <h3 class="section-title">連播設定</h3>
+          <span class="section-meta">支援耳機／鎖屏線控</span>
+        </div>
+        <div class="form-grid">
+          <div class="field">
+            <label for="commute-scope">播放清單來源</label>
+            <select id="commute-scope">
+              <option value="due">今日到期複習優先</option>
+              <option value="mistakes">錯題本專攻</option>
+              <option value="l14">英聽核心 Level 1–4</option>
+              <option value="1">Level 1 基礎</option>
+              <option value="2">Level 2</option>
+              <option value="3">Level 3</option>
+              <option value="4">Level 4</option>
+              <option value="5">Level 5</option>
+              <option value="6">Level 6</option>
+              <option value="stress">重音換位 v./n. 專攻</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="commute-pattern">節奏模板</label>
+            <select id="commute-pattern">
+              <option value="standard">標準：單字 → 停1.5秒 → 例句 → 中文 → 單字</option>
+              <option value="intensive">精聽：單字×2 → 中文 → 例句×2</option>
+              <option value="sentence">語境優先：例句 → 停2秒 → 中文 → 單字</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="commute-timer">睡眠／通勤定時</label>
+            <select id="commute-timer">
+              <option value="0">不限時</option>
+              <option value="5">5 分鐘（五分聽）</option>
+              <option value="10">10 分鐘</option>
+              <option value="15">15 分鐘</option>
+              <option value="30">30 分鐘</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="commute-shuffle">播放順序</label>
+            <select id="commute-shuffle">
+              <option value="srs">智慧優先（錯題與到期優先）</option>
+              <option value="random">隨機亂數磨耳朵</option>
+            </select>
+          </div>
+        </div>
+      </section>
+    </section>
+
+    <!-- ==================== 5. 詞庫探索、錯題本、附錄與備份 ==================== -->
+    <section id="view-library" class="view-panel" aria-label="詞庫探索與進度備份">
+      <div class="card">
+        <div class="section-head">
+          <h2 class="section-title">詞庫探索與錯題本</h2>
+          <span class="section-meta" id="lib-count-label">載入中…</span>
+        </div>
+
+        <div class="search-bar">
+          <input id="lib-search" type="search" placeholder="搜尋英文單字或中文意思（如 record、鼓勵）" aria-label="搜尋詞彙" />
+        </div>
+
+        <div class="scope-strip" id="lib-filter-strip">
+          <button class="chip active" data-filter="all" type="button">全部</button>
+          <button class="chip" data-filter="mistakes" type="button">錯題本</button>
+          <button class="chip" data-filter="stress" type="button">重音 v./n.</button>
+          <button class="chip" data-filter="mastered" type="button">已精熟</button>
+          <button class="chip" data-filter="1" type="button">L1</button>
+          <button class="chip" data-filter="2" type="button">L2</button>
+          <button class="chip" data-filter="3" type="button">L3</button>
+          <button class="chip" data-filter="4" type="button">L4</button>
+          <button class="chip" data-filter="5" type="button">L5</button>
+          <button class="chip" data-filter="6" type="button">L6</button>
+        </div>
+
+        <div class="word-list" id="lib-word-list"></div>
+        <div style="margin-top: 12px; text-align: center;">
+          <button id="lib-load-more" class="btn btn-sm" type="button" style="display: none;">載入更多詞條</button>
+        </div>
+      </div>
+
+      <section class="card" style="margin-top: 14px;">
+        <div class="section-head">
+          <h3 class="section-title">大考中心官方附錄（點一下即可發音）</h3>
+          <span class="section-meta">10 大常用生活分類</span>
+        </div>
+        <div id="lib-appendix-list"></div>
+      </section>
+
+      <section class="card" style="margin-top: 14px;">
+        <div class="section-head">
+          <h3 class="section-title">學習進度備份與設定</h3>
+          <span class="section-meta">資料僅存於本機</span>
+        </div>
+        <div class="form-grid" style="margin-bottom: 12px;">
+          <div class="field">
+            <label for="setting-session-size">每次練習題數</label>
+            <select id="setting-session-size">
+              <option value="10">10 題（約 3 分鐘）</option>
+              <option value="15">15 題（約 5 分鐘）</option>
+              <option value="20">20 題（約 7 分鐘）</option>
+              <option value="30">30 題（約 10 分鐘）</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="setting-daily-goal">每日複習目標</label>
+            <select id="setting-daily-goal">
+              <option value="15">15 題／天</option>
+              <option value="20">20 題／天</option>
+              <option value="30">30 題／天</option>
+              <option value="50">50 題／天</option>
+            </select>
+          </div>
+        </div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+          <button id="btn-export-backup" class="btn btn-sm" type="button">⬇ 匯出進度 JSON</button>
+          <button id="btn-import-backup" class="btn btn-sm" type="button">⬆ 匯入還原 JSON</button>
+          <button id="btn-reset-progress" class="btn btn-sm btn-danger" type="button">清除本機進度</button>
+          <input id="input-import-file" type="file" accept="application/json" class="sr-only" />
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <!-- 底部單手導覽列 -->
+  <nav class="bottom-nav" aria-label="主導覽列">
+    <div class="bottom-nav-inner">
+      <button class="nav-item active" data-tab="home" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5 10v10h14V10"/></svg>
+        <span>今日</span>
+      </button>
+      <button class="nav-item" data-tab="blind" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3zM3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></svg>
+        <span>盲聽</span>
+      </button>
+      <button class="nav-item" data-tab="context" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+        <span>短句</span>
+      </button>
+      <button class="nav-item" data-tab="commute" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+        <span>通勤</span>
+      </button>
+      <button class="nav-item" data-tab="library" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg>
+        <span>詞庫</span>
+      </button>
+    </div>
+  </nav>
+
+  <!-- 頁內通用彈窗（單字詳情 / 安全確認，不使用瀏覽器原生 confirm） -->
+  <div id="modal-backdrop" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-sheet">
+      <div class="modal-head">
+        <h3 id="modal-title" class="modal-title">單字詳情</h3>
+        <button id="modal-close" class="btn btn-sm" type="button">關閉</button>
+      </div>
+      <div id="modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

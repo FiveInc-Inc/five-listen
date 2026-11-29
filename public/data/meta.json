@@ -1,0 +1,286 @@
+{
+  "project": "五分聽 FiveListen",
+  "domain": "https://five-listen.fiveinc.studio",
+  "version": "1.0.0",
+  "totalEntries": 5862,
+  "levels": [
+    {
+      "level": 1,
+      "count": 977,
+      "zhCount": 977,
+      "exampleCount": 972,
+      "vnCount": 288,
+      "sizeKb": 363.9,
+      "file": "data/level-1.json"
+    },
+    {
+      "level": 2,
+      "count": 975,
+      "zhCount": 975,
+      "exampleCount": 950,
+      "vnCount": 243,
+      "sizeKb": 359.6,
+      "file": "data/level-2.json"
+    },
+    {
+      "level": 3,
+      "count": 980,
+      "zhCount": 980,
+      "exampleCount": 916,
+      "vnCount": 231,
+      "sizeKb": 344.6,
+      "file": "data/level-3.json"
+    },
+    {
+      "level": 4,
+      "count": 976,
+      "zhCount": 976,
+      "exampleCount": 829,
+      "vnCount": 171,
+      "sizeKb": 338.3,
+      "file": "data/level-4.json"
+    },
+    {
+      "level": 5,
+      "count": 975,
+      "zhCount": 975,
+      "exampleCount": 680,
+      "vnCount": 188,
+      "sizeKb": 324.2,
+      "file": "data/level-5.json"
+    },
+    {
+      "level": 6,
+      "count": 979,
+      "zhCount": 979,
+      "exampleCount": 543,
+      "vnCount": 165,
+      "sizeKb": 295.2,
+      "file": "data/level-6.json"
+    }
+  ],
+  "appendix": [
+    {
+      "titleEn": "Cardinal Numbers",
+      "titleZh": "基數（數字）",
+      "items": [
+        "one",
+        "two",
+        "three",
+        "four",
+        "five",
+        "six",
+        "seven",
+        "eight",
+        "nine",
+        "ten",
+        "eleven",
+        "twelve",
+        "thirteen",
+        "fourteen",
+        "fifteen",
+        "sixteen",
+        "seventeen",
+        "eighteen",
+        "nineteen",
+        "twenty",
+        "twenty-one",
+        "twenty-two",
+        "twenty-three",
+        "twenty-four",
+        "twenty-five",
+        "thirty",
+        "thirty-one",
+        "thirty-two",
+        "thirty-three",
+        "thirty-four",
+        "forty",
+        "fifty",
+        "sixty",
+        "seventy",
+        "eighty",
+        "ninety",
+        "one hundred",
+        "one thousand",
+        "one million",
+        "one billion"
+      ]
+    },
+    {
+      "titleEn": "Ordinal Numbers",
+      "titleZh": "序數",
+      "items": [
+        "first",
+        "second",
+        "third",
+        "fourth",
+        "fifth",
+        "sixth",
+        "seventh",
+        "eighth",
+        "ninth",
+        "tenth",
+        "eleventh",
+        "twelfth",
+        "thirteenth",
+        "fourteenth",
+        "fifteenth",
+        "sixteenth",
+        "seventeenth",
+        "eighteenth",
+        "nineteenth",
+        "twentieth",
+        "twenty-first",
+        "twenty-second",
+        "twenty-third",
+        "twenty-fourth",
+        "twenty-fifth",
+        "thirtieth",
+        "fortieth",
+        "fiftieth",
+        "sixtieth",
+        "seventieth",
+        "eightieth",
+        "ninetieth",
+        "hundredth",
+        "thousandth",
+        "millionth",
+        "billionth"
+      ]
+    },
+    {
+      "titleEn": "Days of the Week",
+      "titleZh": "星期",
+      "items": [
+        "Monday/Mon.",
+        "Tuesday/Tue.",
+        "Wednesday/Wed.",
+        "Thursday/Thu.",
+        "Friday/Fri.",
+        "Saturday/Sat.",
+        "Sunday/Sun."
+      ]
+    },
+    {
+      "titleEn": "Months",
+      "titleZh": "月份",
+      "items": [
+        "January/Jan.",
+        "February/Feb.",
+        "March/Mar.",
+        "April/Apr.",
+        "May",
+        "June/Jun.",
+        "July/Jul.",
+        "August/Aug.",
+        "September/Sep.",
+        "October/Oct.",
+        "November/Nov.",
+        "December/Dec."
+      ]
+    },
+    {
+      "titleEn": "Seasons",
+      "titleZh": "季節",
+      "items": [
+        "spring",
+        "summer",
+        "autumn/fall",
+        "winter"
+      ]
+    },
+    {
+      "titleEn": "Countries and Areas",
+      "titleZh": "國家與地區",
+      "items": [
+        "Argentina",
+        "Australia",
+        "Brazil",
+        "Canada",
+        "China",
+        "France",
+        "Germany",
+        "India",
+        "Indonesia",
+        "Italy",
+        "Japan",
+        "Malaysia",
+        "Mexico",
+        "(the) Philippines",
+        "Republic of China",
+        "Russia",
+        "Saudi Arabia",
+        "Singapore",
+        "South Africa",
+        "South Korea",
+        "Spain",
+        "Taiwan",
+        "Thailand",
+        "Turkey",
+        "(the) United Kingdom",
+        "(the) United States",
+        "Vietnam",
+        "etc."
+      ]
+    },
+    {
+      "titleEn": "Continents",
+      "titleZh": "世界各大洲",
+      "items": [
+        "Africa",
+        "Antarctica",
+        "Asia",
+        "Australia",
+        "Europe",
+        "North America",
+        "South America"
+      ]
+    },
+    {
+      "titleEn": "The Principal Oceans of the World",
+      "titleZh": "世界主要海洋",
+      "items": [
+        "(the) Arctic Ocean",
+        "(the) Atlantic Ocean",
+        "(the) Indian Ocean",
+        "(the) Pacific Ocean"
+      ]
+    },
+    {
+      "titleEn": "Religions",
+      "titleZh": "常見宗教",
+      "items": [
+        "Buddhism/Buddhist",
+        "Catholicism/Catholic",
+        "Christianity/Christian",
+        "Eastern Orthodoxy/Eastern Orthodox",
+        "Hinduism/Hindu",
+        "Islam/Muslim",
+        "Judaism/Jewish",
+        "Taoism/Taoist",
+        "etc."
+      ]
+    },
+    {
+      "titleEn": "Parts of Speech",
+      "titleZh": "詞類縮寫",
+      "items": [
+        "adjective/adj.",
+        "adverb/adv.",
+        "article/art.",
+        "auxiliary/aux.",
+        "conjunction/conj.",
+        "noun/n.",
+        "preposition/prep.",
+        "pronoun/pron.",
+        "verb/v.",
+        "etc."
+      ]
+    }
+  ],
+  "attribution": {
+    "ceec": "詞彙分級依據：財團法人大學入學考試中心基金會《高中英文參考詞彙表（111學年度起適用）》（著作權屬大考中心所有，本專案僅供非營利學習用途）。",
+    "ecdict": "音標與詞彙釋義參考自 ECDICT（MIT License），並經 OpenCC 轉換為台灣繁體中文。",
+    "tatoeba": "生活短句例句參考自 Tatoeba Project（CC BY 2.0 FR）。"
+  }
+}

@@ -1,0 +1,1198 @@
+/**
+ * 五分聽 FiveListen — 前端主應用程式控制器
+ */
+
+import { AudioEngine, waitMs } from "./audio-engine.js";
+import { DataStore } from "./data-store.js";
+import { buildBlindChoices, buildContextChoices, maskExampleSentence, shuffle } from "./quiz-engine.js";
+import { buildSessionQueue, computeStats, getMasteryState, reviewCard } from "./srs.js";
+import {
+  computeStreak,
+  createEmptyState,
+  exportBackupJson,
+  loadState,
+  parseBackupJson,
+  recordDailyActivity,
+  saveState,
+  todayDateKey,
+} from "./storage.js";
+
+const $ = (id) => document.getElementById(id);
+
+const THEMES = [
+  { key: "paper", label: "宣紙" },
+  { key: "dark", label: "夜間" },
+  { key: "eink", label: "電子紙" },
+];
+
+const RATES = [0.75, 0.95, 1.0, 1.15];
+
+const SCOPE_LABELS = {
+  l14: "英聽核心 L1–L4",
+  all: "全部 6 級",
+  1: "Level 1",
+  2: "Level 2",
+  3: "Level 3",
+  4: "Level 4",
+  5: "Level 5",
+  6: "Level 6",
+  stress: "重音動名 v./n.",
+  mistakes: "錯題本",
+};
+
+const store = new DataStore();
+const audio = new AudioEngine();
+let state = loadState();
+let activeTab = "home";
+
+// 目前進行中的練習 session
+const quiz = {
+  mode: null, // 'blind' | 'context'
+  queue: [],
+  pool: [],
+  idx: 0,
+  answered: false,
+  replays: 0,
+  usedClue: false,
+  correctCount: 0,
+  missedWords: [],
+  choices: [],
+};
+
+// 通勤磨耳朵狀態
+const commute = {
+  playing: false,
+  list: [],
+  idx: 0,
+  abortCtrl: null,
+  stopAt: 0,
+  timerHandle: null,
+};
+
+// 詞庫狀態
+const library = {
+  loaded: false,
+  allWords: [],
+  filter: "all",
+  query: "",
+  limit: 60,
+};
+
+let toastTimer = null;
+function showToast(msg) {
+  const el = $("toast");
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("show"), 2600);
+}
+
+function escapeHtml(str = "") {
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function applyHeaderSettings() {
+  const { accent, rate, theme } = state.settings;
+  document.documentElement.setAttribute("data-theme", theme);
+  audio.setConfig({ accent, rate });
+
+  $("btn-accent").textContent = accent === "uk" ? "英音 UK" : "美音 US";
+  $("btn-rate").textContent = `${rate}x`;
+  const themeObj = THEMES.find((t) => t.key === theme) || THEMES[0];
+  $("btn-theme").textContent = themeObj.label;
+
+  const badge = $("audio-engine-badge");
+  if (badge) badge.textContent = audio.getEngineLabel(1);
+}
+
+/* ==================== 頁內彈窗（不用原生 confirm/alert） ==================== */
+function openModal(title, bodyHtml) {
+  $("modal-title").textContent = title;
+  $("modal-body").innerHTML = bodyHtml;
+  $("modal-backdrop").classList.add("open");
+}
+
+function closeModal() {
+  $("modal-backdrop").classList.remove("open");
+}
+
+function openConfirmModal({ title, message, confirmLabel = "確認", danger = false, onConfirm }) {
+  openModal(
+    title,
+    `
+      <p style="margin: 0 0 16px; color: var(--ink-secondary);">${escapeHtml(message)}</p>
+      <div style="display:flex; gap:10px; justify-content:flex-end;">
+        <button id="modal-cancel-btn" class="btn btn-sm" type="button">取消</button>
+        <button id="modal-ok-btn" class="btn btn-sm ${danger ? "btn-danger" : "btn-primary"}" type="button">${escapeHtml(confirmLabel)}</button>
+      </div>
+    `
+  );
+  $("modal-cancel-btn").onclick = closeModal;
+  $("modal-ok-btn").onclick = () => {
+    closeModal();
+    onConfirm();
+  };
+}
+
+function openWordDetail(wordItem) {
+  const card = state.progress[wordItem.id];
+  const mastery = getMasteryState(card);
+  const formsText = wordItem.f && wordItem.f.length > 1 ? wordItem.f.join(" · ") : "";
+  const isMistake = Boolean(card && card.mistake);
+
+  openModal(
+    `${wordItem.w}（Level ${wordItem.l}）`,
+    `
+      <div class="reveal-word-row">
+        <span class="reveal-word">${escapeHtml(wordItem.w)}</span>
+        ${wordItem.ipa ? `<span class="reveal-ipa">/${escapeHtml(wordItem.ipa)}/</span>` : ""}
+        <span class="reveal-pos">${escapeHtml(wordItem.p)}</span>
+      </div>
+      ${formsText ? `<p class="section-meta" style="margin:6px 0 0;">衍生／變體：${escapeHtml(formsText)}</p>` : ""}
+      <p class="reveal-zh">${escapeHtml(wordItem.zh)}</p>
+      ${wordItem.zhFull && wordItem.zhFull !== wordItem.zh ? `<p class="reveal-zh-full">${escapeHtml(wordItem.zhFull)}</p>` : ""}
+      ${wordItem.ss ? `<div class="stress-tip">⚠ 重音換位常考字：當名詞通常重音在前、當動詞重音在後，建議搭配例句辨聽。</div>` : ""}
+      ${
+        wordItem.ex
+          ? `<div class="example-box">
+               <p class="example-en">${escapeHtml(wordItem.ex.en)}</p>
+               <p class="example-zh">${escapeHtml(wordItem.ex.zh)}</p>
+             </div>`
+          : ""
+      }
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:14px;">
+        <button id="md-play-word" class="btn btn-sm btn-primary" type="button">🔊 唸單字</button>
+        ${wordItem.ex ? `<button id="md-play-ex" class="btn btn-sm" type="button">💬 唸例句</button>` : ""}
+        <button id="md-toggle-mistake" class="btn btn-sm ${isMistake ? "btn-warm" : ""}" type="button">
+          ${isMistake ? "移出錯題本" : "加入錯題本"}
+        </button>
+      </div>
+      <p class="section-meta" style="margin-top:12px;">
+        目前狀態：${masteryLabel(mastery)}${card && card.reps ? ` · 已複習 ${card.reps} 次 · 下次間隔 ${card.intervalDays} 天` : ""}
+      </p>
+    `
+  );
+
+  $("md-play-word").onclick = () => audio.speakWord(wordItem);
+  const exBtn = $("md-play-ex");
+  if (exBtn) exBtn.onclick = () => audio.speakExample(wordItem);
+  $("md-toggle-mistake").onclick = () => {
+    const prev = state.progress[wordItem.id];
+    if (prev && prev.mistake) {
+      state.progress[wordItem.id] = { ...prev, mistake: false };
+      showToast(`已將 ${wordItem.h} 移出錯題本`);
+    } else {
+      state.progress[wordItem.id] = reviewCard(prev, 1);
+      showToast(`已將 ${wordItem.h} 加入錯題本`);
+    }
+    saveState(state);
+    refreshHome();
+    if (activeTab === "library") renderLibraryList();
+    openWordDetail(wordItem);
+  };
+}
+
+function masteryLabel(st) {
+  if (st === "mastered") return "已精熟";
+  if (st === "mistake") return "錯題待練";
+  if (st === "learning") return "學習中";
+  return "尚未練習";
+}
+
+/* ==================== 頁面切換 ==================== */
+function switchTab(tabName) {
+  if (activeTab === "commute" && tabName !== "commute" && commute.playing) {
+    stopCommute();
+  }
+  if (tabName !== "blind" && tabName !== "context") {
+    audio.stop();
+  }
+  activeTab = tabName;
+
+  document.querySelectorAll(".view-panel").forEach((p) => p.classList.remove("active"));
+  document.querySelectorAll(".nav-item").forEach((n) => n.classList.remove("active"));
+
+  const panel = $(`view-${tabName}`);
+  if (panel) panel.classList.add("active");
+  const navBtn = document.querySelector(`.nav-item[data-tab="${tabName}"]`);
+  if (navBtn) navBtn.classList.add("active");
+
+  if (tabName === "home") {
+    refreshHome();
+  } else if (tabName === "blind" && quiz.mode !== "blind") {
+    startQuiz("blind");
+  } else if (tabName === "context" && quiz.mode !== "context") {
+    startQuiz("context");
+  } else if (tabName === "commute") {
+    prepareCommutePreview();
+  } else if (tabName === "library") {
+    ensureLibraryLoaded();
+  }
+}
+
+/* ==================== 1. 首頁：今日五分鐘 ==================== */
+async function refreshHome() {
+  const meta = await store.loadMeta();
+  const scope = state.settings.selectedScope || "l14";
+
+  // 同步範圍 chips 狀態
+  document.querySelectorAll("#home-scope-strip .chip").forEach((c) => {
+    c.classList.toggle("active", c.dataset.scope === scope);
+  });
+
+  // 載入全部詞條以便計算六級精熟進度與跨級錯題（總量約 2 MB，SW 快取後毫秒載入）
+  const allWords = await store.loadAll();
+  const scopedWords = filterWordsByScope(allWords, scope);
+  const stats = computeStats(scopedWords, state.progress);
+  const totalStats = computeStats(allWords, state.progress);
+
+  const streak = computeStreak(state.daily);
+  const todayAct = state.daily[todayDateKey()] || { reviewed: 0, correct: 0, listened: 0 };
+  const goal = state.settings.dailyGoal || 20;
+  const pct = Math.min(100, Math.round((todayAct.reviewed / goal) * 100));
+
+  $("home-streak").textContent = String(streak);
+  $("kpi-due").textContent = String(stats.due);
+  $("kpi-mistakes").textContent = String(totalStats.mistakes);
+  $("kpi-mastered").textContent = String(totalStats.mastered);
+  $("home-goal-text").textContent = `${todayAct.reviewed} / ${goal} 題`;
+  $("home-goal-fill").style.width = `${pct}%`;
+
+  if (stats.due > 0) {
+    $("home-headline").textContent = `今天有 ${stats.due} 個字等你用耳朵複習`;
+  } else if (todayAct.reviewed >= goal) {
+    $("home-headline").textContent = "今日五分鐘達標！耳朵越來越靈了";
+  } else {
+    $("home-headline").textContent = `從「${SCOPE_LABELS[scope] || scope}」開始今天的 5 分鐘`;
+  }
+  $("home-subtitle").textContent = `大考中心 111 詞彙表全 6 級 · 共 ${meta.totalEntries.toLocaleString()} 詞條 · 已接觸 ${totalStats.studied.toLocaleString()} 字`;
+
+  // 渲染 6 級進度條
+  const listEl = $("home-level-list");
+  listEl.innerHTML = meta.levels
+    .map((lv) => {
+      const lvWords = store.levels.get(lv.level) || [];
+      const st = computeStats(lvWords, state.progress);
+      const lvPct = lvWords.length ? Math.round((st.studied / lvWords.length) * 100) : 0;
+      const coreTag = lv.level <= 4 ? `<span class="level-badge-core">英聽主力</span>` : "";
+      return `
+        <button class="level-row" type="button" data-pick-level="${lv.level}">
+          <div style="text-align:left;">
+            <div class="level-tag">Level ${lv.level}</div>
+            ${coreTag}
+          </div>
+          <div>
+            <div class="progress-track">
+              <div class="progress-fill" style="width:${lvPct}%"></div>
+            </div>
+            <div class="section-meta" style="text-align:left; margin-top:4px;">
+              已練 ${st.studied} · 精熟 ${st.mastered}${st.mistakes ? ` · 錯題 ${st.mistakes}` : ""}
+            </div>
+          </div>
+          <div class="level-nums">${lv.count} 字</div>
+        </button>
+      `;
+    })
+    .join("");
+
+  listEl.querySelectorAll("[data-pick-level]").forEach((btn) => {
+    btn.onclick = () => {
+      state.settings.selectedScope = btn.dataset.pickLevel;
+      saveState(state);
+      refreshHome();
+      showToast(`已切換練習範圍為 Level ${btn.dataset.pickLevel}`);
+    };
+  });
+
+  if (meta.attribution) {
+    $("attr-ceec").textContent = meta.attribution.ceec;
+    $("attr-ecdict").textContent = `${meta.attribution.ecdict} ${meta.attribution.tatoeba}`;
+  }
+}
+
+function filterWordsByScope(allWords, scope) {
+  if (scope === "l14") return allWords.filter((w) => w.l <= 4);
+  if (scope === "stress") return allWords.filter((w) => w.ss || w.vn);
+  if (scope === "mistakes") return allWords.filter((w) => state.progress[w.id]?.mistake);
+  if (scope === "all") return allWords;
+  const n = Number(scope);
+  if (n >= 1 && n <= 6) return allWords.filter((w) => w.l === n);
+  return allWords.filter((w) => w.l <= 4);
+}
+
+/* ==================== 2 & 3. 盲聽四選一 & 短句語境聽解 ==================== */
+async function startQuiz(mode, overrideScope = null) {
+  const scope = overrideScope || state.settings.selectedScope || "l14";
+  const allWords = await store.loadAll();
+  const scoped = filterWordsByScope(allWords, scope);
+  const requireExample = mode === "context";
+
+  const queue = buildSessionQueue(scoped, state.progress, {
+    sessionSize: state.settings.sessionSize || 15,
+    dailyNewLimit: Math.max(8, Math.round((state.settings.sessionSize || 15) * 0.65)),
+    onlyMistakes: scope === "mistakes",
+    onlyStressShift: scope === "stress",
+    requireExample,
+  });
+
+  quiz.mode = mode;
+  quiz.queue = queue;
+  quiz.pool = scoped.length >= 20 ? scoped : allWords;
+  quiz.idx = 0;
+  quiz.answered = false;
+  quiz.replays = 0;
+  quiz.usedClue = false;
+  quiz.correctCount = 0;
+  quiz.missedWords = [];
+
+  const prefix = mode === "blind" ? "blind" : "context";
+  $(`${prefix}-scope-label`).textContent = SCOPE_LABELS[scope] || scope;
+  $(`${prefix}-summary`).style.display = "none";
+  $(`${prefix}-stage-wrap`).style.display = "block";
+
+  if (queue.length === 0) {
+    $(`${prefix}-stage-wrap`).style.display = "none";
+    $(`${prefix}-summary`).style.display = "block";
+    $(`${prefix}-summary`).innerHTML = `
+      <div class="empty-state">
+        <p style="font-size:1.05rem; font-weight:700; margin:0 0 8px;">這個範圍目前沒有可練習的題目</p>
+        <p style="margin:0 0 16px;">${scope === "mistakes" ? "太棒了！你的錯題本目前是空的。" : "請切換其他級別範圍再試。"}</p>
+        <button class="btn btn-primary" type="button" id="${prefix}-empty-home">回首頁換個範圍</button>
+      </div>
+    `;
+    $(`${prefix}-empty-home`).onclick = () => switchTab("home");
+    return;
+  }
+
+  renderQuizQuestion();
+}
+
+function renderQuizQuestion() {
+  const mode = quiz.mode;
+  const prefix = mode === "blind" ? "blind" : "context";
+  const word = quiz.queue[quiz.idx];
+  const total = quiz.queue.length;
+
+  quiz.answered = false;
+  quiz.replays = 0;
+  quiz.usedClue = false;
+
+  $(`${prefix}-progress`).textContent = `${quiz.idx + 1} / ${total}`;
+  $(`${prefix}-bar`).style.width = `${Math.round((quiz.idx / total) * 100)}%`;
+  $(`${prefix}-reveal`).style.display = "none";
+  $(`${prefix}-reveal`).innerHTML = "";
+
+  if (mode === "blind") {
+    const tagEl = $("blind-tag");
+    if (word.ss) {
+      tagEl.textContent = `Level ${word.l} · 重音換位常考詞`;
+      tagEl.className = "stage-pill warn";
+    } else {
+      tagEl.textContent = `Level ${word.l} · 盲聽模式（先聽不看字）`;
+      tagEl.className = "stage-pill";
+    }
+    $("blind-hint-line").textContent = "點擊聲波重播（快捷鍵 Space）";
+
+    quiz.choices = buildBlindChoices(word, quiz.pool, 4);
+    $("blind-choices").innerHTML = quiz.choices
+      .map(
+        (ch, i) => `
+          <button class="choice-btn" type="button" data-choice="${i}">
+            <span class="choice-key">${i + 1}</span>
+            <span class="choice-text">${escapeHtml(ch.zh)}</span>
+          </button>
+        `
+      )
+      .join("");
+
+    $("blind-choices").querySelectorAll(".choice-btn").forEach((btn) => {
+      btn.onclick = () => handleQuizAnswer(Number(btn.dataset.choice));
+    });
+
+    if (state.settings.autoPlay) {
+      playCurrentQuizAudio(state.settings.rate);
+    }
+  } else {
+    const masked = maskExampleSentence(word.ex);
+    $("context-tag").textContent = `Level ${word.l} · 聽整句辨識空格中的單字`;
+    if (masked) {
+      $("context-sentence-box").innerHTML = `${escapeHtml(masked.before)}<span class="cloze-blank">______</span>${escapeHtml(masked.after)}`;
+    } else {
+      $("context-sentence-box").textContent = word.ex?.en || "";
+    }
+
+    quiz.choices = buildContextChoices(word, quiz.pool, 4);
+    $("context-choices").innerHTML = quiz.choices
+      .map(
+        (ch, i) => `
+          <button class="choice-btn" type="button" data-choice="${i}">
+            <span class="choice-key">${i + 1}</span>
+            <span class="choice-text en">${escapeHtml(ch.label)}</span>
+            <span class="choice-pos">${escapeHtml(ch.pos)}</span>
+          </button>
+        `
+      )
+      .join("");
+
+    $("context-choices").querySelectorAll(".choice-btn").forEach((btn) => {
+      btn.onclick = () => handleQuizAnswer(Number(btn.dataset.choice));
+    });
+
+    if (state.settings.autoPlay) {
+      playCurrentQuizAudio(state.settings.rate);
+    }
+  }
+}
+
+function playCurrentQuizAudio(rate = state.settings.rate) {
+  const word = quiz.queue[quiz.idx];
+  if (!word) return;
+  const orb = $(quiz.mode === "blind" ? "blind-play-btn" : "context-play-btn");
+  audio.onStateChange = (playing) => {
+    orb?.classList.toggle("playing", playing);
+  };
+  if (quiz.mode === "blind") {
+    audio.speakWord(word, { rate });
+  } else {
+    audio.speakExample(word, { rate });
+  }
+}
+
+function handleQuizAnswer(choiceIdx) {
+  if (quiz.answered) return;
+  quiz.answered = true;
+
+  const mode = quiz.mode;
+  const prefix = mode === "blind" ? "blind" : "context";
+  const word = quiz.queue[quiz.idx];
+  const chosen = quiz.choices[choiceIdx];
+  const isCorrect = Boolean(chosen && chosen.isCorrect);
+
+  const buttons = $(`${prefix}-choices`).querySelectorAll(".choice-btn");
+  buttons.forEach((btn, idx) => {
+    btn.disabled = true;
+    const ch = quiz.choices[idx];
+    if (ch.isCorrect) btn.classList.add("correct");
+    else if (idx === choiceIdx) btn.classList.add("wrong");
+  });
+
+  // 換算 SM-2 評分：聽錯=1；重播≥3次或開提示=3；正常答對=4；零重播秒對=5
+  let quality = 1;
+  if (isCorrect) {
+    quiz.correctCount += 1;
+    if (quiz.usedClue || quiz.replays >= 3) quality = 3;
+    else if (quiz.replays === 0) quality = 5;
+    else quality = 4;
+  } else {
+    quiz.missedWords.push(word);
+  }
+
+  state.progress[word.id] = reviewCard(state.progress[word.id], quality);
+  recordDailyActivity(state, { reviewed: 1, correct: isCorrect ? 1 : 0 });
+  saveState(state);
+
+  // 若為短句模式，補全空格高亮
+  if (mode === "context") {
+    const masked = maskExampleSentence(word.ex);
+    if (masked) {
+      $("context-sentence-box").innerHTML = `${escapeHtml(masked.before)}<span class="cloze-reveal">${escapeHtml(masked.surface)}</span>${escapeHtml(masked.after)}`;
+    }
+  }
+
+  const nextCard = state.progress[word.id];
+  const srsHint = isCorrect
+    ? `答對！已排程 ${nextCard.intervalDays} 天後複習`
+    : "已加入錯題本，稍後會優先安排再聽一次";
+
+  const revealEl = $(`${prefix}-reveal`);
+  revealEl.style.display = "block";
+  revealEl.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
+      <strong style="color:${isCorrect ? "var(--ok)" : "var(--danger)"};">${isCorrect ? "✓ 聽懂了！" : "✕ 再聽一次記起來"}</strong>
+      <span class="section-meta">${srsHint}</span>
+    </div>
+    <div class="reveal-word-row">
+      <span class="reveal-word">${escapeHtml(word.w)}</span>
+      ${word.ipa ? `<span class="reveal-ipa">/${escapeHtml(word.ipa)}/</span>` : ""}
+      <span class="reveal-pos">${escapeHtml(word.p)}</span>
+    </div>
+    <p class="reveal-zh">${escapeHtml(word.zh)}</p>
+    ${word.ss ? `<div class="stress-tip">⚠ 重音換位字：動詞與名詞重音不同，建議點下方例句多聽一次。</div>` : ""}
+    ${
+      word.ex
+        ? `<div class="example-box">
+             <p class="example-en">${escapeHtml(word.ex.en)}</p>
+             <p class="example-zh">${escapeHtml(word.ex.zh)}</p>
+           </div>`
+        : ""
+    }
+    <div class="reveal-footer">
+      <button id="${prefix}-relisten-word" class="btn btn-sm" type="button">🔊 再聽單字</button>
+      ${word.ex ? `<button id="${prefix}-relisten-ex" class="btn btn-sm" type="button">💬 聽例句</button>` : ""}
+      <button id="${prefix}-next-btn" class="btn btn-primary" style="margin-left:auto;" type="button">
+        ${quiz.idx + 1 >= quiz.queue.length ? "查看本輪成績 →" : "下一題 (Enter) →"}
+      </button>
+    </div>
+  `;
+
+  $(`${prefix}-relisten-word`).onclick = () => audio.speakWord(word);
+  const exBtn = $(`${prefix}-relisten-ex`);
+  if (exBtn) exBtn.onclick = () => audio.speakExample(word);
+  $(`${prefix}-next-btn`).onclick = advanceQuiz;
+}
+
+function advanceQuiz() {
+  quiz.idx += 1;
+  if (quiz.idx >= quiz.queue.length) {
+    renderQuizSummary();
+  } else {
+    renderQuizQuestion();
+  }
+}
+
+function renderQuizSummary() {
+  const mode = quiz.mode;
+  const prefix = mode === "blind" ? "blind" : "context";
+  const total = quiz.queue.length;
+  const acc = total ? Math.round((quiz.correctCount / total) * 100) : 0;
+
+  $(`${prefix}-bar`).style.width = "100%";
+  $(`${prefix}-stage-wrap`).style.display = "none";
+
+  const missedHtml = quiz.missedWords.length
+    ? `
+      <div style="margin-top:16px; text-align:left;">
+        <p style="font-weight:700; margin:0 0 8px;">本輪答錯（已存入錯題本，共 ${quiz.missedWords.length} 字）：</p>
+        <div class="word-list">
+          ${quiz.missedWords
+            .map(
+              (w) => `
+              <div class="word-row">
+                <button class="word-play-mini" type="button" data-sum-play="${w.id}" aria-label="播放 ${escapeHtml(w.h)}">🔊</button>
+                <div class="word-body">
+                  <div class="word-line-1">
+                    <span class="word-en">${escapeHtml(w.w)}</span>
+                    <span class="word-meta-tag">${escapeHtml(w.p)} · L${w.l}</span>
+                  </div>
+                  <div class="word-zh-preview">${escapeHtml(w.zh)}</div>
+                </div>
+              </div>`
+            )
+            .join("")}
+        </div>
+      </div>
+    `
+    : `<p style="color:var(--ok); font-weight:700; margin-top:12px;">全部聽對！耳朵狀態極佳 🎉</p>`;
+
+  const box = $(`${prefix}-summary`);
+  box.style.display = "block";
+  box.innerHTML = `
+    <div style="text-align:center;">
+      <p class="hero-greeting" style="margin-bottom:4px;">本輪練習完成</p>
+      <h3 style="font-size:1.6rem; margin:0 0 6px;">答對 ${quiz.correctCount} / ${total} 題（${acc}%）</h3>
+      <p class="section-meta" style="margin:0;">所有複習時間已依遺忘曲線更新完成</p>
+      ${missedHtml}
+      <div style="display:flex; gap:10px; justify-content:center; flex-wrap:wrap; margin-top:18px;">
+        ${quiz.missedWords.length ? `<button id="${prefix}-retry-missed" class="btn btn-warm" type="button">立刻重練本輪錯題</button>` : ""}
+        <button id="${prefix}-next-round" class="btn btn-primary" type="button">再練一輪（${state.settings.sessionSize} 題）</button>
+        <button id="${prefix}-go-home" class="btn" type="button">回首頁</button>
+      </div>
+    </div>
+  `;
+
+  box.querySelectorAll("[data-sum-play]").forEach((btn) => {
+    btn.onclick = () => {
+      const w = store.getById(btn.dataset.sumPlay);
+      if (w) audio.speakWord(w);
+    };
+  });
+
+  const retryBtn = $(`${prefix}-retry-missed`);
+  if (retryBtn) {
+    retryBtn.onclick = () => {
+      quiz.queue = quiz.missedWords.slice();
+      quiz.idx = 0;
+      quiz.correctCount = 0;
+      quiz.missedWords = [];
+      box.style.display = "none";
+      $(`${prefix}-stage-wrap`).style.display = "block";
+      renderQuizQuestion();
+    };
+  }
+  $(`${prefix}-next-round`).onclick = () => startQuiz(mode);
+  $(`${prefix}-go-home`).onclick = () => switchTab("home");
+}
+
+/* ==================== 4. 通勤磨耳朵連播 ==================== */
+async function buildCommuteList() {
+  const scope = $("commute-scope").value;
+  const order = $("commute-shuffle").value;
+  const allWords = await store.loadAll();
+
+  let picked = [];
+  if (scope === "due") {
+    picked = buildSessionQueue(allWords, state.progress, { sessionSize: 80, onlyDue: true });
+    if (picked.length < 15) {
+      picked = buildSessionQueue(allWords.filter((w) => w.l <= 4), state.progress, { sessionSize: 80, dailyNewLimit: 40 });
+    }
+  } else if (scope === "mistakes") {
+    picked = allWords.filter((w) => state.progress[w.id]?.mistake);
+  } else {
+    picked = filterWordsByScope(allWords, scope);
+  }
+
+  if (order === "random") {
+    picked = shuffle(picked);
+  }
+  return picked.slice(0, 120);
+}
+
+async function prepareCommutePreview() {
+  if (commute.playing) return;
+  commute.list = await buildCommuteList();
+  commute.idx = 0;
+  renderCommuteDisplay("準備就緒 · 點擊播放開始磨耳朵");
+}
+
+function renderCommuteDisplay(phaseText) {
+  const item = commute.list[commute.idx];
+  $("commute-phase").textContent = phaseText;
+  $("commute-toggle-btn").textContent = commute.playing ? "⏸" : "▶";
+
+  const remainStr =
+    commute.stopAt > Date.now()
+      ? `剩餘 ${Math.max(1, Math.ceil((commute.stopAt - Date.now()) / 60000))} 分鐘`
+      : "未設定";
+  $("commute-counter").textContent = `${commute.list.length ? commute.idx + 1 : 0} / ${commute.list.length} · 睡眠定時：${remainStr}`;
+
+  if (!item) {
+    $("commute-word").textContent = "目前清單是空的";
+    $("commute-ipa").textContent = "請切換其他播放來源";
+    $("commute-zh").textContent = "";
+    $("commute-ex").textContent = "";
+    $("commute-ex-zh").textContent = "";
+    return;
+  }
+
+  $("commute-word").textContent = item.w;
+  $("commute-ipa").textContent = `${item.ipa ? `/${item.ipa}/ · ` : ""}${item.p} · Level ${item.l}`;
+  $("commute-zh").textContent = item.zh;
+  $("commute-ex").textContent = item.ex ? item.ex.en : "";
+  $("commute-ex-zh").textContent = item.ex ? item.ex.zh : "";
+
+  // 更新手機鎖屏 Media Session 資訊
+  if ("mediaSession" in navigator) {
+    try {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: `${item.w} — ${item.zh}`,
+        artist: `五分聽 FiveListen · Level ${item.l}`,
+        album: "大考中心 111 高中英文詞彙",
+      });
+    } catch {
+      // ignore
+    }
+  }
+}
+
+async function startCommute() {
+  if (!commute.list.length) {
+    commute.list = await buildCommuteList();
+    commute.idx = 0;
+  }
+  if (!commute.list.length) {
+    showToast("這個清單目前沒有單字，請切換來源");
+    return;
+  }
+
+  stopCommute(false);
+  commute.playing = true;
+  commute.abortCtrl = new AbortController();
+  const { signal } = commute.abortCtrl;
+
+  const minutes = Number($("commute-timer").value) || 0;
+  commute.stopAt = minutes > 0 ? Date.now() + minutes * 60 * 1000 : 0;
+
+  runCommuteLoop(signal);
+}
+
+function stopCommute(updateUi = true) {
+  commute.playing = false;
+  commute.abortCtrl?.abort();
+  commute.abortCtrl = null;
+  audio.stop();
+  if (updateUi) renderCommuteDisplay("已暫停");
+}
+
+async function runCommuteLoop(signal) {
+  const pattern = $("commute-pattern").value;
+
+  while (commute.playing && !signal.aborted) {
+    if (commute.stopAt > 0 && Date.now() >= commute.stopAt) {
+      stopCommute();
+      showToast("睡眠定時已到，已自動停止連播");
+      return;
+    }
+
+    const item = commute.list[commute.idx];
+    if (!item) {
+      stopCommute();
+      return;
+    }
+
+    if (pattern === "standard") {
+      renderCommuteDisplay("① 聽英文單字（先回想意思）");
+      await audio.speakWord(item);
+      if (signal.aborted) break;
+      renderCommuteDisplay("② 停頓 1.5 秒回想…");
+      await waitMs(1500, signal);
+      if (signal.aborted) break;
+
+      if (item.ex) {
+        renderCommuteDisplay("③ 聽生活短句例句");
+        await audio.speakExample(item);
+        if (signal.aborted) break;
+        await waitMs(700, signal);
+      }
+
+      renderCommuteDisplay("④ 中文提示");
+      await audio.speakZh(item.zh);
+      if (signal.aborted) break;
+      await waitMs(500, signal);
+
+      renderCommuteDisplay("⑤ 再聽一次英文定錨");
+      await audio.speakWord(item);
+      if (signal.aborted) break;
+    } else if (pattern === "intensive") {
+      renderCommuteDisplay("① 單字第一遍");
+      await audio.speakWord(item);
+      if (signal.aborted) break;
+      await waitMs(650, signal);
+      renderCommuteDisplay("② 單字慢速第二遍");
+      await audio.speakWord(item, { rate: 0.78 });
+      if (signal.aborted) break;
+      await waitMs(650, signal);
+      renderCommuteDisplay("③ 中文意思");
+      await audio.speakZh(item.zh);
+      if (signal.aborted) break;
+      if (item.ex) {
+        await waitMs(500, signal);
+        renderCommuteDisplay("④ 例句第一遍");
+        await audio.speakExample(item);
+        if (signal.aborted) break;
+        await waitMs(650, signal);
+        renderCommuteDisplay("⑤ 例句第二遍");
+        await audio.speakExample(item);
+        if (signal.aborted) break;
+      }
+    } else {
+      // sentence first
+      if (item.ex) {
+        renderCommuteDisplay("① 先盲聽整句例句");
+        await audio.speakExample(item);
+        if (signal.aborted) break;
+        renderCommuteDisplay("② 停頓 2 秒理解句意…");
+        await waitMs(2000, signal);
+        if (signal.aborted) break;
+      }
+      renderCommuteDisplay("③ 中文提示");
+      await audio.speakZh(item.zh);
+      if (signal.aborted) break;
+      await waitMs(500, signal);
+      renderCommuteDisplay("④ 單字定錨");
+      await audio.speakWord(item);
+      if (signal.aborted) break;
+    }
+
+    recordDailyActivity(state, { listened: 1 });
+    saveState(state);
+
+    await waitMs(900, signal);
+    if (signal.aborted) break;
+    commute.idx = (commute.idx + 1) % commute.list.length;
+  }
+}
+
+/* ==================== 5. 詞庫探索、附錄與備份 ==================== */
+async function ensureLibraryLoaded() {
+  if (!library.loaded) {
+    library.allWords = await store.loadAll();
+    library.loaded = true;
+    renderAppendix();
+  }
+  $("setting-session-size").value = String(state.settings.sessionSize || 15);
+  $("setting-daily-goal").value = String(state.settings.dailyGoal || 20);
+  renderLibraryList();
+}
+
+function getFilteredLibraryWords() {
+  const q = library.query.trim().toLowerCase();
+  const f = library.filter;
+  return library.allWords.filter((w) => {
+    if (f === "mistakes" && !state.progress[w.id]?.mistake) return false;
+    if (f === "stress" && !(w.ss || w.vn)) return false;
+    if (f === "mastered" && getMasteryState(state.progress[w.id]) !== "mastered") return false;
+    if (/^[1-6]$/.test(f) && w.l !== Number(f)) return false;
+    if (q) {
+      return (
+        w.w.toLowerCase().includes(q) ||
+        w.h.toLowerCase().includes(q) ||
+        (w.zh && w.zh.toLowerCase().includes(q)) ||
+        (w.zhFull && w.zhFull.toLowerCase().includes(q))
+      );
+    }
+    return true;
+  });
+}
+
+function renderLibraryList() {
+  const matched = getFilteredLibraryWords();
+  $("lib-count-label").textContent = `符合 ${matched.length.toLocaleString()} 筆`;
+
+  const slice = matched.slice(0, library.limit);
+  const listEl = $("lib-word-list");
+  if (!slice.length) {
+    listEl.innerHTML = `<div class="empty-state">找不到符合條件的詞彙</div>`;
+    $("lib-load-more").style.display = "none";
+    return;
+  }
+
+  listEl.innerHTML = slice
+    .map((w) => {
+      const st = getMasteryState(state.progress[w.id]);
+      return `
+        <div class="word-row">
+          <button class="word-play-mini" type="button" data-lib-play="${w.id}" aria-label="播放 ${escapeHtml(w.h)}">🔊</button>
+          <div class="word-body" data-lib-open="${w.id}">
+            <div class="word-line-1">
+              <span class="word-en">${escapeHtml(w.w)}</span>
+              <span class="word-meta-tag">${escapeHtml(w.p)} · L${w.l}${w.ss ? " · 重音" : ""}</span>
+            </div>
+            <div class="word-zh-preview">${escapeHtml(w.zh)}</div>
+          </div>
+          <span class="state-dot ${st}">${masteryLabel(st)}</span>
+        </div>
+      `;
+    })
+    .join("");
+
+  listEl.querySelectorAll("[data-lib-play]").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const w = store.getById(btn.dataset.libPlay);
+      if (w) audio.speakWord(w);
+    };
+  });
+  listEl.querySelectorAll("[data-lib-open]").forEach((el) => {
+    el.onclick = () => {
+      const w = store.getById(el.dataset.libOpen);
+      if (w) openWordDetail(w);
+    };
+  });
+
+  $("lib-load-more").style.display = matched.length > library.limit ? "inline-flex" : "none";
+}
+
+async function renderAppendix() {
+  const meta = await store.loadMeta();
+  const wrap = $("lib-appendix-list");
+  if (!meta.appendix || !meta.appendix.length) {
+    wrap.innerHTML = `<p class="section-meta">無附錄資料</p>`;
+    return;
+  }
+  wrap.innerHTML = meta.appendix
+    .map(
+      (group) => `
+      <details class="appendix-group">
+        <summary>
+          <span>${escapeHtml(group.titleZh)}（${escapeHtml(group.titleEn)}）</span>
+          <span class="section-meta">${group.items.length} 項</span>
+        </summary>
+        <div class="appendix-pills">
+          ${group.items
+            .map(
+              (item) =>
+                `<button class="appendix-pill" type="button" data-speak-raw="${escapeHtml(item.split("/")[0].trim())}">${escapeHtml(item)}</button>`
+            )
+            .join("")}
+        </div>
+      </details>
+    `
+    )
+    .join("");
+
+  wrap.querySelectorAll("[data-speak-raw]").forEach((btn) => {
+    btn.onclick = () => audio.speakText(btn.dataset.speakRaw);
+  });
+}
+
+/* ==================== 事件綁定與啟動 ==================== */
+function bindEvents() {
+  // 頂部快捷設定
+  $("btn-accent").onclick = () => {
+    state.settings.accent = state.settings.accent === "us" ? "uk" : "us";
+    saveState(state);
+    applyHeaderSettings();
+    showToast(`已切換為${state.settings.accent === "uk" ? "英式發音 (UK)" : "美式發音 (US)"}`);
+  };
+
+  $("btn-rate").onclick = () => {
+    const idx = RATES.indexOf(state.settings.rate);
+    state.settings.rate = RATES[(idx + 1) % RATES.length];
+    saveState(state);
+    applyHeaderSettings();
+    showToast(`語速已設為 ${state.settings.rate}x`);
+  };
+
+  $("btn-theme").onclick = () => {
+    const idx = THEMES.findIndex((t) => t.key === state.settings.theme);
+    const next = THEMES[(idx + 1) % THEMES.length];
+    state.settings.theme = next.key;
+    saveState(state);
+    applyHeaderSettings();
+    showToast(`外觀已切換為「${next.label}」模式`);
+  };
+
+  // 底部導覽列
+  document.querySelectorAll(".nav-item").forEach((btn) => {
+    btn.onclick = () => switchTab(btn.dataset.tab);
+  });
+
+  // 首頁範圍與快捷按鈕
+  document.querySelectorAll("#home-scope-strip .chip").forEach((chip) => {
+    chip.onclick = () => {
+      state.settings.selectedScope = chip.dataset.scope;
+      saveState(state);
+      refreshHome();
+    };
+  });
+
+  $("start-blind-btn").onclick = () => {
+    quiz.mode = null;
+    switchTab("blind");
+  };
+  $("start-context-btn").onclick = () => {
+    quiz.mode = null;
+    switchTab("context");
+  };
+  $("start-commute-btn").onclick = () => switchTab("commute");
+  $("open-mistakes-btn").onclick = () => {
+    library.filter = "mistakes";
+    document.querySelectorAll("#lib-filter-strip .chip").forEach((c) => {
+      c.classList.toggle("active", c.dataset.filter === "mistakes");
+    });
+    switchTab("library");
+  };
+
+  // 盲聽控制
+  $("blind-back-btn").onclick = () => switchTab("home");
+  $("blind-play-btn").onclick = () => {
+    quiz.replays += 1;
+    playCurrentQuizAudio(state.settings.rate);
+  };
+  $("blind-slow-btn").onclick = () => {
+    quiz.replays += 1;
+    playCurrentQuizAudio(0.72);
+  };
+  $("blind-clue-btn").onclick = () => {
+    const word = quiz.queue[quiz.idx];
+    if (!word) return;
+    quiz.usedClue = true;
+    const initial = word.h[0] || "";
+    $("blind-hint-line").textContent = `提示：詞性 ${word.p} · 字首「${initial}…」共 ${word.h.length} 字母`;
+  };
+
+  // 短句語境控制
+  $("context-back-btn").onclick = () => switchTab("home");
+  $("context-play-btn").onclick = () => {
+    quiz.replays += 1;
+    playCurrentQuizAudio(state.settings.rate);
+  };
+  $("context-slow-btn").onclick = () => {
+    quiz.replays += 1;
+    playCurrentQuizAudio(0.75);
+  };
+  $("context-word-only-btn").onclick = () => {
+    const word = quiz.queue[quiz.idx];
+    if (word) {
+      quiz.replays += 1;
+      audio.speakWord(word, { rate: 0.85 });
+    }
+  };
+
+  // 通勤播放器控制
+  $("commute-toggle-btn").onclick = () => {
+    if (commute.playing) stopCommute();
+    else startCommute();
+  };
+  $("commute-prev-btn").onclick = () => {
+    if (!commute.list.length) return;
+    commute.idx = (commute.idx - 1 + commute.list.length) % commute.list.length;
+    if (commute.playing) startCommute();
+    else renderCommuteDisplay("已切換至上一個單字");
+  };
+  $("commute-next-btn").onclick = () => {
+    if (!commute.list.length) return;
+    commute.idx = (commute.idx + 1) % commute.list.length;
+    if (commute.playing) startCommute();
+    else renderCommuteDisplay("已切換至下一個單字");
+  };
+  ["commute-scope", "commute-shuffle"].forEach((id) => {
+    $(id).onchange = async () => {
+      const wasPlaying = commute.playing;
+      stopCommute(false);
+      commute.list = await buildCommuteList();
+      commute.idx = 0;
+      if (wasPlaying) startCommute();
+      else renderCommuteDisplay("已更新播放清單");
+    };
+  });
+  $("commute-pattern").onchange = () => {
+    state.settings.commutePattern = $("commute-pattern").value;
+    saveState(state);
+    if (commute.playing) startCommute();
+  };
+
+  // Media Session 線控
+  if ("mediaSession" in navigator) {
+    try {
+      navigator.mediaSession.setActionHandler("play", () => startCommute());
+      navigator.mediaSession.setActionHandler("pause", () => stopCommute());
+      navigator.mediaSession.setActionHandler("nexttrack", () => $("commute-next-btn").click());
+      navigator.mediaSession.setActionHandler("previoustrack", () => $("commute-prev-btn").click());
+    } catch {
+      // ignore unsupported browser actions
+    }
+  }
+
+  // 詞庫搜尋與篩選
+  $("lib-search").oninput = (e) => {
+    library.query = e.target.value;
+    library.limit = 60;
+    renderLibraryList();
+  };
+  document.querySelectorAll("#lib-filter-strip .chip").forEach((chip) => {
+    chip.onclick = () => {
+      library.filter = chip.dataset.filter;
+      library.limit = 60;
+      document.querySelectorAll("#lib-filter-strip .chip").forEach((c) => c.classList.remove("active"));
+      chip.classList.add("active");
+      renderLibraryList();
+    };
+  });
+  $("lib-load-more").onclick = () => {
+    library.limit += 80;
+    renderLibraryList();
+  };
+
+  // 進度設定與備份
+  $("setting-session-size").onchange = (e) => {
+    state.settings.sessionSize = Number(e.target.value);
+    saveState(state);
+    showToast(`每次練習題數已設為 ${state.settings.sessionSize} 題`);
+  };
+  $("setting-daily-goal").onchange = (e) => {
+    state.settings.dailyGoal = Number(e.target.value);
+    saveState(state);
+    showToast(`每日目標已設為 ${state.settings.dailyGoal} 題`);
+  };
+
+  $("btn-export-backup").onclick = () => {
+    const blob = new Blob([exportBackupJson(state)], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `fivelisten-backup-${todayDateKey()}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast("已下載學習進度備份檔");
+  };
+
+  $("btn-import-backup").onclick = () => $("input-import-file").click();
+  $("input-import-file").onchange = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      state = parseBackupJson(text);
+      saveState(state);
+      applyHeaderSettings();
+      refreshHome();
+      renderLibraryList();
+      showToast("已成功匯入並還原學習進度");
+    } catch (err) {
+      showToast(err.message || "匯入失敗，請確認檔案格式");
+    } finally {
+      e.target.value = "";
+    }
+  };
+
+  $("btn-reset-progress").onclick = () => {
+    openConfirmModal({
+      title: "清除本機學習進度",
+      message: "確定要清除這台裝置上所有的複習紀錄與錯題本嗎？建議先按「匯出進度 JSON」備份。",
+      confirmLabel: "確定清除",
+      danger: true,
+      onConfirm: () => {
+        const keepSettings = { ...state.settings };
+        state = createEmptyState();
+        state.settings = keepSettings;
+        saveState(state);
+        refreshHome();
+        renderLibraryList();
+        showToast("已清除本機學習進度");
+      },
+    });
+  };
+
+  // Modal 關閉
+  $("modal-close").onclick = closeModal;
+  $("modal-backdrop").onclick = (e) => {
+    if (e.target === $("modal-backdrop")) closeModal();
+  };
+
+  // 鍵盤快捷鍵（桌面練英聽超順手）
+  document.addEventListener("keydown", (e) => {
+    if (e.target.matches("input, textarea, select")) return;
+    if ($("modal-backdrop").classList.contains("open")) {
+      if (e.key === "Escape") closeModal();
+      return;
+    }
+    if (activeTab === "blind" || activeTab === "context") {
+      if (e.code === "Space") {
+        e.preventDefault();
+        quiz.replays += 1;
+        playCurrentQuizAudio(state.settings.rate);
+      } else if (!quiz.answered && ["1", "2", "3", "4"].includes(e.key)) {
+        handleQuizAnswer(Number(e.key) - 1);
+      } else if (quiz.answered && e.key === "Enter") {
+        advanceQuiz();
+      }
+    }
+  });
+}
+
+async function init() {
+  applyHeaderSettings();
+  bindEvents();
+
+  if (!audio.isSupported()) {
+    showToast("提醒：目前瀏覽器不支援語音合成，請改用 Chrome / Safari / Edge");
+  }
+
+  try {
+    await refreshHome();
+  } catch (err) {
+    showToast(`詞庫載入失敗：${err.message}`);
+  }
+
+  // 註冊 PWA Service Worker（僅在 http/https 環境）
+  if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+    navigator.serviceWorker.register("sw.js").catch(() => {});
+  }
+}
+
+init();
