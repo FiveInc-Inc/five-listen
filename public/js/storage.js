@@ -12,7 +12,7 @@ export const DEFAULT_SETTINGS = {
   dailyGoal: 20,        // 每日目標複習數
   selectedScope: "l14", // 'l14' | 'all' | '1'..'6' | 'stress' | 'mistakes'
   autoPlay: true,
-  commutePattern: "standard", // 'standard' | 'intensive' | 'sentence'
+  commutePattern: "immersive", // 'immersive' | 'intensive' | 'sentence' | 'standard'
 };
 
 export function todayDateKey(now = new Date()) {

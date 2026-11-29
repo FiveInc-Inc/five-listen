@@ -501,6 +501,12 @@ function renderQuizQuestion() {
       playCurrentQuizAudio(state.settings.rate);
     }
   }
+
+  // 背景預載本題例句與下一題 MP3，消除翻題與重聽延遲
+  audio.prefetchWord(word);
+  if (quiz.queue[quiz.idx + 1]) {
+    audio.prefetchWord(quiz.queue[quiz.idx + 1]);
+  }
 }
 
 function playCurrentQuizAudio(rate = state.settings.rate) {
@@ -740,10 +746,29 @@ async function buildCommuteList() {
   return picked.slice(0, 120);
 }
 
+function prefetchCommuteWindow(startIdx = commute.idx) {
+  const len = commute.list.length;
+  if (!len) return;
+  const count = Math.min(3, len);
+  for (let offset = 0; offset < count; offset += 1) {
+    audio.prefetchWord(commute.list[(startIdx + offset) % len]);
+  }
+}
+
+function syncCommutePatternSelect() {
+  const sel = $("commute-pattern");
+  if (!sel) return;
+  const saved = state.settings.commutePatternSet ? state.settings.commutePattern : "immersive";
+  const hasOpt = Array.from(sel.options).some((o) => o.value === saved);
+  sel.value = hasOpt ? saved : "immersive";
+}
+
 async function prepareCommutePreview() {
+  syncCommutePatternSelect();
   if (commute.playing) return;
   commute.list = await buildCommuteList();
   commute.idx = 0;
+  prefetchCommuteWindow(0);
   renderCommuteDisplay("準備就緒 · 點擊播放開始磨耳朵");
 }
 
@@ -797,6 +822,7 @@ function startCommute() {
         showToast("這個清單目前沒有單字，請切換來源");
         return;
       }
+      prefetchCommuteWindow(0);
       _launchCommuteLoop();
     });
     return;
@@ -829,7 +855,7 @@ function stopCommute(updateUi = true) {
 }
 
 async function runCommuteLoop(signal) {
-  const pattern = $("commute-pattern").value;
+  const pattern = $("commute-pattern").value || "immersive";
 
   while (commute.playing && !signal.aborted) {
     if (commute.stopAt > 0 && Date.now() >= commute.stopAt) {
@@ -844,74 +870,101 @@ async function runCommuteLoop(signal) {
       return;
     }
 
-    if (pattern === "standard") {
+    // 預載目前單字與接下來 2 筆的單字／例句 MP3，消除通勤網路等待與重複下載
+    prefetchCommuteWindow(commute.idx);
+
+    if (pattern === "immersive") {
       renderCommuteDisplay("① 聽英文單字（先回想意思）");
       await audio.speakWord(item);
       if (signal.aborted) break;
-      renderCommuteDisplay("② 停頓 1.5 秒回想…");
-      await waitMs(1500, signal);
+      renderCommuteDisplay("② 停頓 1.2 秒回想…");
+      await waitMs(1200, signal);
       if (signal.aborted) break;
 
       if (item.ex) {
         renderCommuteDisplay("③ 聽生活短句例句");
         await audio.speakExample(item);
         if (signal.aborted) break;
-        await waitMs(700, signal);
+        await waitMs(550, signal);
+        if (signal.aborted) break;
+      }
+
+      renderCommuteDisplay("④ 再聽一次英文定錨");
+      await audio.speakWord(item);
+      if (signal.aborted) break;
+    } else if (pattern === "intensive") {
+      renderCommuteDisplay("① 單字第一遍（正常語速）");
+      await audio.speakWord(item);
+      if (signal.aborted) break;
+      await waitMs(500, signal);
+      if (signal.aborted) break;
+      renderCommuteDisplay("② 單字第二遍（0.78x 慢速）");
+      await audio.speakWord(item, { rate: 0.78 });
+      if (signal.aborted) break;
+      if (item.ex) {
+        await waitMs(550, signal);
+        if (signal.aborted) break;
+        renderCommuteDisplay("③ 例句慢速精聽（0.85x）");
+        await audio.speakExample(item, { rate: 0.85 });
+        if (signal.aborted) break;
+        await waitMs(500, signal);
+        if (signal.aborted) break;
+        renderCommuteDisplay("④ 例句正常語速複聽");
+        await audio.speakExample(item);
+        if (signal.aborted) break;
+      }
+    } else if (pattern === "sentence") {
+      if (item.ex) {
+        renderCommuteDisplay("① 先盲聽整句例句");
+        await audio.speakExample(item);
+        if (signal.aborted) break;
+        renderCommuteDisplay("② 停頓 1.5 秒理解句意…");
+        await waitMs(1500, signal);
+        if (signal.aborted) break;
+      }
+      renderCommuteDisplay("③ 單字定錨");
+      await audio.speakWord(item);
+      if (signal.aborted) break;
+      if (item.ex) {
+        await waitMs(550, signal);
+        if (signal.aborted) break;
+        renderCommuteDisplay("④ 例句再聽一次");
+        await audio.speakExample(item);
+        if (signal.aborted) break;
+      }
+    } else {
+      // standard（英中對照：含系統中文語音，手機靜音時 800ms 自動略過）
+      renderCommuteDisplay("① 聽英文單字（先回想意思）");
+      await audio.speakWord(item);
+      if (signal.aborted) break;
+      renderCommuteDisplay("② 停頓 1.2 秒回想…");
+      await waitMs(1200, signal);
+      if (signal.aborted) break;
+
+      if (item.ex) {
+        renderCommuteDisplay("③ 聽生活短句例句");
+        await audio.speakExample(item);
+        if (signal.aborted) break;
+        await waitMs(550, signal);
+        if (signal.aborted) break;
       }
 
       renderCommuteDisplay("④ 中文提示");
       await audio.speakZh(item.zh);
       if (signal.aborted) break;
-      await waitMs(500, signal);
+      await waitMs(400, signal);
+      if (signal.aborted) break;
 
       renderCommuteDisplay("⑤ 再聽一次英文定錨");
-      await audio.speakWord(item);
-      if (signal.aborted) break;
-    } else if (pattern === "intensive") {
-      renderCommuteDisplay("① 單字第一遍");
-      await audio.speakWord(item);
-      if (signal.aborted) break;
-      await waitMs(650, signal);
-      renderCommuteDisplay("② 單字慢速第二遍");
-      await audio.speakWord(item, { rate: 0.78 });
-      if (signal.aborted) break;
-      await waitMs(650, signal);
-      renderCommuteDisplay("③ 中文意思");
-      await audio.speakZh(item.zh);
-      if (signal.aborted) break;
-      if (item.ex) {
-        await waitMs(500, signal);
-        renderCommuteDisplay("④ 例句第一遍");
-        await audio.speakExample(item);
-        if (signal.aborted) break;
-        await waitMs(650, signal);
-        renderCommuteDisplay("⑤ 例句第二遍");
-        await audio.speakExample(item);
-        if (signal.aborted) break;
-      }
-    } else {
-      // sentence first
-      if (item.ex) {
-        renderCommuteDisplay("① 先盲聽整句例句");
-        await audio.speakExample(item);
-        if (signal.aborted) break;
-        renderCommuteDisplay("② 停頓 2 秒理解句意…");
-        await waitMs(2000, signal);
-        if (signal.aborted) break;
-      }
-      renderCommuteDisplay("③ 中文提示");
-      await audio.speakZh(item.zh);
-      if (signal.aborted) break;
-      await waitMs(500, signal);
-      renderCommuteDisplay("④ 單字定錨");
       await audio.speakWord(item);
       if (signal.aborted) break;
     }
 
     recordDailyActivity(state, { listened: 1 });
     saveState(state);
+    scheduleAutoSync();
 
-    await waitMs(900, signal);
+    await waitMs(750, signal);
     if (signal.aborted) break;
     commute.idx = (commute.idx + 1) % commute.list.length;
   }
@@ -1037,6 +1090,7 @@ function bindEvents() {
     state.settings.accent = state.settings.accent === "us" ? "uk" : "us";
     saveState(state);
     applyHeaderSettings();
+    if (activeTab === "commute") prefetchCommuteWindow(commute.idx);
     showToast(`已切換為${state.settings.accent === "uk" ? "英式發音 (UK)" : "美式發音 (US)"}`);
   };
 
@@ -1132,12 +1186,14 @@ function bindEvents() {
   $("commute-prev-btn").onclick = () => {
     if (!commute.list.length) return;
     commute.idx = (commute.idx - 1 + commute.list.length) % commute.list.length;
+    prefetchCommuteWindow(commute.idx);
     if (commute.playing) startCommute();
     else renderCommuteDisplay("已切換至上一個單字");
   };
   $("commute-next-btn").onclick = () => {
     if (!commute.list.length) return;
     commute.idx = (commute.idx + 1) % commute.list.length;
+    prefetchCommuteWindow(commute.idx);
     if (commute.playing) startCommute();
     else renderCommuteDisplay("已切換至下一個單字");
   };
@@ -1147,12 +1203,14 @@ function bindEvents() {
       stopCommute(false);
       commute.list = await buildCommuteList();
       commute.idx = 0;
+      prefetchCommuteWindow(0);
       if (wasPlaying) startCommute();
       else renderCommuteDisplay("已更新播放清單");
     };
   });
   $("commute-pattern").onchange = () => {
     state.settings.commutePattern = $("commute-pattern").value;
+    state.settings.commutePatternSet = true;
     saveState(state);
     if (commute.playing) startCommute();
   };
@@ -1501,7 +1559,12 @@ async function init() {
     onToast: showToast,
   });
 
-  audio.onManifestLoaded = () => applyHeaderSettings();
+  syncCommutePatternSelect();
+
+  audio.onManifestLoaded = () => {
+    applyHeaderSettings();
+    if (activeTab === "commute") prefetchCommuteWindow(commute.idx);
+  };
   audio.onSilentHint = (msg) => showToast(msg);
   // 首次點擊即同步解鎖 iOS / macOS Safari 語音引擎
   const unlockOnce = () => {

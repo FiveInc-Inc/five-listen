@@ -64,3 +64,131 @@ test("AudioEngine avoids calling cancel() when idle and falls back to default vo
     globalThis.SpeechSynthesisUtterance = origUtter;
   }
 });
+
+test("AudioEngine speakZh fast-skips silent mobile speechSynthesis instead of stalling 4.5s", async () => {
+  class SilentUtterance {
+    constructor(text) {
+      this.text = text;
+      this.lang = "";
+      this.onstart = null;
+      this.onend = null;
+      this.onerror = null;
+    }
+  }
+
+  const fakeSynth = {
+    speaking: false,
+    pending: false,
+    getVoices: () => [],
+    cancel() {},
+    resume() {},
+    speak() {
+      // 模擬 iOS/Android 靜音黑洞：不觸發 onstart 也不觸發 onend
+    },
+    addEventListener() {},
+  };
+
+  const origWindow = globalThis.window;
+  const origUtter = globalThis.SpeechSynthesisUtterance;
+  globalThis.window = { speechSynthesis: fakeSynth };
+  globalThis.SpeechSynthesisUtterance = SilentUtterance;
+
+  try {
+    const engine = new AudioEngine();
+    const t0 = Date.now();
+    const ok = await engine.speakZh("蘋果");
+    const elapsed = Date.now() - t0;
+    assert.equal(ok, false);
+    assert.ok(elapsed < 1800, `speakZh 應在 800ms 左右快速略過，實際耗時 ${elapsed}ms`);
+  } finally {
+    globalThis.window = origWindow;
+    globalThis.SpeechSynthesisUtterance = origUtter;
+  }
+});
+
+test("AudioEngine prefetches MP3 into Blob cache and replays cached Blob cleanly", async () => {
+  const fetched = [];
+  const srcAssigns = [];
+  let playCount = 0;
+
+  class FakeAudio {
+    constructor() {
+      this._src = "";
+      this.readyState = 4;
+      this.currentTime = 0;
+      this.defaultPlaybackRate = 1;
+      this.playbackRate = 1;
+      this.onended = null;
+      this.onerror = null;
+      this.onloadedmetadata = null;
+    }
+    get src() {
+      return this._src;
+    }
+    set src(val) {
+      this._src = val;
+      srcAssigns.push(val);
+    }
+    pause() {}
+    play() {
+      playCount += 1;
+      queueMicrotask(() => {
+        this.onloadedmetadata?.();
+        this.onended?.();
+      });
+      return Promise.resolve();
+    }
+  }
+
+  const origFetch = globalThis.fetch;
+  const origAudio = globalThis.Audio;
+  const origCreateObjectURL = URL.createObjectURL;
+  const origRevokeObjectURL = URL.revokeObjectURL;
+
+  globalThis.fetch = async (url) => {
+    fetched.push(url);
+    return {
+      ok: true,
+      async blob() {
+        return new Blob(["mp3"]);
+      },
+      async json() {
+        return { available: { us: [1] }, baseUrl: "/audio" };
+      },
+    };
+  };
+  globalThis.Audio = FakeAudio;
+  let blobIdx = 0;
+  URL.createObjectURL = () => `blob:https://five-listen.test/mp3-${++blobIdx}`;
+  URL.revokeObjectURL = () => {};
+
+  try {
+    const engine = new AudioEngine();
+    engine.audioManifest = { available: { us: [1] }, baseUrl: "/audio" };
+    const item = { id: "L1-0001", h: "apple", l: 1, ex: { en: "An apple a day.", zh: "一天一蘋果。" } };
+
+    // 預載單字與例句
+    engine.prefetchWord(item);
+    await Promise.all(Array.from(engine._blobCache.values()).map((v) => v.promise));
+
+    const mp3Fetches = fetched.filter((u) => u.endsWith(".mp3"));
+    assert.deepEqual(mp3Fetches, ["/audio/us/L1-0001.mp3", "/audio/us/L1-0001_ex.mp3"]);
+
+    // 連續播放兩次同一單字（如慢速精聽或定錨重播）
+    const ok1 = await engine.speakWord(item, { rate: 1.0 });
+    const ok2 = await engine.speakWord(item, { rate: 0.78 });
+    assert.equal(ok1, true);
+    assert.equal(ok2, true);
+    assert.equal(playCount, 2);
+    assert.equal(srcAssigns.length, 1, "第二次連續重播同一快取 Blob 應直接 currentTime=0，不重設 src");
+    assert.ok(srcAssigns[0].startsWith("blob:"), "應使用預載好的 Blob URL 播放");
+    assert.equal(engine.activeAudio.playbackRate, 0.78, "語速應正確套用至 0.78x");
+    assert.equal(fetched.filter((u) => u.endsWith(".mp3")).length, 2, "不應重複下載同一 MP3");
+  } finally {
+    globalThis.fetch = origFetch;
+    globalThis.Audio = origAudio;
+    URL.createObjectURL = origCreateObjectURL;
+    URL.revokeObjectURL = origRevokeObjectURL;
+  }
+});
+

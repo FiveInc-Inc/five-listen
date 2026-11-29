@@ -36,6 +36,8 @@ export class AudioEngine {
     this._unlocked = false;
     this._safeDefaultVoiceMode = false;
     this._silentHintShown = false;
+    this._blobCache = new Map(); // url -> { blobUrl, promise }
+    this._activeStallTimer = null;
     this.isSafari = detectSafari();
     this.isIOS = detectIOS();
     this.speakSeq = 0;
@@ -96,6 +98,61 @@ export class AudioEngine {
     return base ? `${base}/${relPath}` : `audio/${relPath}`;
   }
 
+  /** 預載 MP3 至記憶體 Blob（通勤連播消除網路等待與重複下載） */
+  prefetchUrl(url) {
+    if (typeof fetch !== "function" || typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+      return Promise.resolve(url);
+    }
+    const hit = this._blobCache.get(url);
+    if (hit) {
+      // 維持 LRU 順序
+      this._blobCache.delete(url);
+      this._blobCache.set(url, hit);
+      return hit.blobUrl ? Promise.resolve(hit.blobUrl) : hit.promise;
+    }
+
+    const entry = { blobUrl: null, promise: null };
+    entry.promise = fetch(url)
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.blob();
+      })
+      .then((blob) => {
+        const blobUrl = URL.createObjectURL(blob);
+        entry.blobUrl = blobUrl;
+        // LRU 上限 36 個 MP3，避免長時間通勤佔過多記憶體
+        while (this._blobCache.size > 36) {
+          const oldestKey = this._blobCache.keys().next().value;
+          const oldest = this._blobCache.get(oldestKey);
+          this._blobCache.delete(oldestKey);
+          if (oldest?.blobUrl) {
+            try {
+              URL.revokeObjectURL(oldest.blobUrl);
+            } catch {
+              // ignore
+            }
+          }
+        }
+        return blobUrl;
+      })
+      .catch(() => {
+        this._blobCache.delete(url);
+        return url;
+      });
+
+    this._blobCache.set(url, entry);
+    return entry.promise;
+  }
+
+  /** 背景預載單字與例句 MP3 */
+  prefetchWord(wordItem) {
+    if (!wordItem || !this.hasPrebuiltAudio(wordItem.l)) return;
+    this.prefetchUrl(this._audioUrl(`${this.accent}/${wordItem.id}.mp3`));
+    if (wordItem.ex && wordItem.ex.en) {
+      this.prefetchUrl(this._audioUrl(`${this.accent}/${wordItem.id}_ex.mp3`));
+    }
+  }
+
   setConfig({ accent, rate }) {
     if (accent) this.accent = accent;
     if (typeof rate === "number") this.rate = rate;
@@ -131,10 +188,13 @@ export class AudioEngine {
 
   stop() {
     this.speakSeq += 1;
+    clearTimeout(this._activeStallTimer);
+    this._activeStallTimer = null;
     if (this.activeAudio) {
       try {
         this.activeAudio.onended = null;
         this.activeAudio.onerror = null;
+        this.activeAudio.onloadedmetadata = null;
         this.activeAudio.pause();
       } catch {
         // ignore
@@ -206,28 +266,69 @@ export class AudioEngine {
   }
 
   _playAudioFile(url, rate, seq) {
+    const clampedRate = Math.max(0.5, Math.min(2.0, rate));
+    const cached = this._blobCache.get(url);
+    const playUrl = cached?.blobUrl || url;
+    // 若尚未預載，同時背景快取起來供下次重播（如通勤第 ⑤ 步）零延遲使用
+    if (!cached) {
+      this.prefetchUrl(url);
+    }
+
     return new Promise((resolve, reject) => {
       const audio = this._getSharedAudio();
       if (!audio) return reject(new Error("audio_unsupported"));
 
+      clearTimeout(this._activeStallTimer);
+      this._activeStallTimer = null;
+
       try {
         audio.onended = null;
         audio.onerror = null;
+        audio.onloadedmetadata = null;
         audio.pause();
       } catch {
         // ignore
       }
 
-      audio.src = url;
-      audio.playbackRate = Math.max(0.5, Math.min(2.0, rate));
+      audio.defaultPlaybackRate = clampedRate;
+      if (playUrl.startsWith("blob:") && audio.src === playUrl && audio.readyState >= 2) {
+        // 連續重播同一個已快取 Blob MP3（如慢速精聽或定錨重播）直接歸零，免重新解碼
+        try {
+          audio.currentTime = 0;
+        } catch {
+          audio.src = playUrl;
+        }
+      } else {
+        audio.src = playUrl;
+      }
+      audio.playbackRate = clampedRate;
+      audio.onloadedmetadata = () => {
+        audio.playbackRate = clampedRate;
+      };
       this.onStateChange?.(true);
 
       let settled = false;
       const cleanup = () => {
+        clearTimeout(this._activeStallTimer);
+        this._activeStallTimer = null;
         audio.onended = null;
         audio.onerror = null;
+        audio.onloadedmetadata = null;
         this.onStateChange?.(false);
       };
+
+      // 行動網路斷線／背景凍結防卡死保護（最長 20 秒）
+      this._activeStallTimer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try {
+          audio.pause();
+        } catch {
+          // ignore
+        }
+        cleanup();
+        resolve(false);
+      }, 20000);
 
       audio.onended = () => {
         if (settled) return;
@@ -244,17 +345,21 @@ export class AudioEngine {
 
       const playPromise = audio.play();
       if (playPromise && typeof playPromise.catch === "function") {
-        playPromise.catch((err) => {
-          if (settled) return;
-          settled = true;
-          cleanup();
-          reject(err);
-        });
+        playPromise
+          .then(() => {
+            audio.playbackRate = clampedRate;
+          })
+          .catch((err) => {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(err);
+          });
       }
     });
   }
 
-  speakText(text, { lang, rate = this.rate, _isRetry = false } = {}) {
+  speakText(text, { lang, rate = this.rate, _isRetry = false, fastSkipSilent = false } = {}) {
     const seq = ++this.speakSeq;
     const targetLang = lang || (this.accent === "uk" ? "en-GB" : "en-US");
 
@@ -264,7 +369,6 @@ export class AudioEngine {
       } catch {
         // ignore
       }
-      this.activeAudio = null;
     }
 
     if (typeof window === "undefined" || !("speechSynthesis" in window)) {
@@ -313,21 +417,29 @@ export class AudioEngine {
         };
         utter.onend = () => finish(true);
         utter.onerror = (ev) => {
-          // 若指定 voice 出錯（常見於 Safari 未下載的聲線），退回系統預設聲線重試一次
           if (!_isRetry && voice && ev?.error !== "canceled" && ev?.error !== "interrupted") {
             this._safeDefaultVoiceMode = true;
             settled = true;
             clearTimeout(startWatch);
             clearTimeout(guardTimer);
-            this.speakText(text, { lang: targetLang, rate, _isRetry: true }).then(resolve);
+            this.speakText(text, { lang: targetLang, rate, _isRetry: true, fastSkipSilent }).then(resolve);
             return;
           }
           finish(false);
         };
 
-        // Safari 無聲偵測救援：若 750ms 還沒觸發 onstart
+        // 若為通勤中文提示 (fastSkipSilent)：800ms 內未開講直接跳過，絕不空等 4.5 秒卡住連播
         startWatch = setTimeout(() => {
           if (started || settled || this.speakSeq !== seq) return;
+          if (fastSkipSilent) {
+            try {
+              if (synth.speaking || synth.pending) synth.cancel();
+            } catch {
+              // ignore
+            }
+            finish(false);
+            return;
+          }
           if (!_isRetry && voice) {
             this._safeDefaultVoiceMode = true;
             try {
@@ -344,7 +456,7 @@ export class AudioEngine {
             this._silentHintShown = true;
             this.onSilentHint?.("Safari 尚未播放語音：請先點一下聲波按鈕、確認裝置未靜音，或在系統設定確認已啟用英文語音。");
           }
-        }, 750);
+        }, fastSkipSilent ? 800 : 750);
 
         const guardMs = Math.max(4500, Math.min(18000, text.length * 190));
         guardTimer = setTimeout(() => finish(true), guardMs);
@@ -357,7 +469,6 @@ export class AudioEngine {
         }
       };
 
-      // 關鍵：只在真的正在播放或排隊中才呼叫 cancel()；在 Safari 若剛 cancel 則讓出 40ms 避免新 utterance 被一起取消
       try {
         if (synth.speaking || synth.pending) {
           synth.cancel();
@@ -370,7 +481,6 @@ export class AudioEngine {
         // ignore
       }
 
-      // 同步呼叫，完整保留 Safari 的 user gesture！
       doSpeak();
     });
   }
@@ -399,10 +509,10 @@ export class AudioEngine {
     return this.speakText(wordItem.ex.en, { rate });
   }
 
-  /** 播放中文提示（用於通勤磨耳朵模式） */
+  /** 播放中文提示（用於通勤英中對照模式；手機無聲時 800ms 自動略過不卡頓） */
   speakZh(zhText, { rate = 1.05 } = {}) {
     if (!zhText) return Promise.resolve(false);
-    return this.speakText(zhText, { lang: "zh-TW", rate });
+    return this.speakText(zhText, { lang: "zh-TW", rate, fastSkipSilent: true });
   }
 }
 
