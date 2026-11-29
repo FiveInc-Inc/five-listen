@@ -17,7 +17,11 @@
       "database_id": "9dfc2021-dac2-405e-b252-59e9a53aebe0",
       "migrations_dir": "migrations"
     }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "AUDIO_BUCKET",
+      "bucket_name": "five-listen-audio"
+    }
   ]
-  // 建立 R2 Bucket「five-listen-audio」後，可在此或 Dashboard Bindings 綁定：
-  // "r2_buckets": [{ "binding": "AUDIO_BUCKET", "bucket_name": "five-listen-audio" }]
 }
