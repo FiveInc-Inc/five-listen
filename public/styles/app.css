@@ -1587,6 +1587,99 @@ body.quiz-viewport-lock .choice-btn {
   word-break: break-word;
 }
 
+/* ---------- 今日全台匿名英聽熱度 ---------- */
+.trends-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  margin-bottom: 10px;
+}
+
+.trends-total-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.trends-total-num {
+  font-size: 1.35rem;
+  font-weight: 800;
+  color: var(--accent);
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.trends-total-lbl {
+  font-size: 0.76rem;
+  color: var(--ink-secondary);
+}
+
+.trends-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.trends-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.trend-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  transition: border-color 0.15s ease;
+}
+
+.trend-row:hover {
+  border-color: var(--border-strong);
+}
+
+.trend-rank {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--ink-secondary);
+  font-size: 0.78rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.trend-rank.top {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.trend-count {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.trend-count.hard {
+  color: var(--danger);
+}
+
 .empty-state {
   text-align: center;
   padding: 36px 16px;

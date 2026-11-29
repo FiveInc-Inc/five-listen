@@ -20,6 +20,7 @@ import {
 import { getSavedSyncCode, setSavedSyncCode, syncWithCloud } from "./sync-client.js";
 import { generateSyncCode, normalizeSyncCode } from "./sync-logic.js";
 import { initScreenCodeDebugger } from "./screen-code.js";
+import { StatsCollector } from "./stats-client.js";
 
 const $ = (id) => document.getElementById(id);
 
@@ -46,10 +47,16 @@ const SCOPE_LABELS = {
 
 const store = new DataStore();
 const audio = new AudioEngine();
+const statsClient = new StatsCollector();
 let state = loadState();
 let activeTab = "home";
 let activeModalCode = null;
 let screenDebug = null;
+const trendsState = {
+  tab: "hot", // 'hot' | 'hard'
+  data: null,
+  lastFetchedAt: 0,
+};
 
 // 目前進行中的練習 session
 const quiz = {
@@ -344,10 +351,107 @@ async function refreshHome() {
     };
   });
 
-  if (meta.attribution) {
+  if (meta.attribution?.ceec) {
     $("attr-ceec").textContent = meta.attribution.ceec;
-    $("attr-ecdict").textContent = `${meta.attribution.ecdict} ${meta.attribution.tatoeba}`;
   }
+
+  loadTaiwanTrends();
+}
+
+async function loadTaiwanTrends({ force = false } = {}) {
+  const card = $("home-trends-card");
+  if (!card) return;
+  // 頁面內節流 60 秒（後端與 Cloudflare 邊緣快取 5 分鐘）
+  if (!force && trendsState.data && Date.now() - trendsState.lastFetchedAt < 60_000) {
+    renderTaiwanTrends();
+    return;
+  }
+  const data = await statsClient.fetchTodayTrends();
+  if (!data) {
+    // 本機靜態預覽（無 Worker）或離線時保持柔和提示不報錯
+    const listEl = $("trends-word-list");
+    if (listEl && !trendsState.data) {
+      listEl.innerHTML = `<p class="section-meta" style="margin:6px 0 0;">離線或本機模式暫無全台統計，連線後自動載入。</p>`;
+    }
+    return;
+  }
+  trendsState.data = data;
+  trendsState.lastFetchedAt = Date.now();
+  renderTaiwanTrends();
+}
+
+function renderTaiwanTrends() {
+  const card = $("home-trends-card");
+  const data = trendsState.data;
+  if (!card || !data) return;
+
+  if (data.configured === false) {
+    card.style.display = "none";
+    return;
+  }
+  card.style.display = "block";
+
+  const totalEl = $("trends-total-count");
+  const subEl = $("trends-total-sub");
+  const metaEl = $("trends-meta");
+  const listEl = $("trends-word-list");
+
+  const total = Number(data.totalCount || 0);
+  totalEl.textContent = `${total.toLocaleString()} 題`;
+  subEl.textContent =
+    total > 0
+      ? `今日全台累計（測驗 ${Number(data.quizCount || 0).toLocaleString()} · 通勤 ${Number(data.commuteCount || 0).toLocaleString()}）`
+      : "今日剛開局 · 完成 1 輪練習即計入統計";
+  if (metaEl && data.date) {
+    metaEl.textContent = `${data.date} · 每 5 分鐘更新 · 零個資`;
+  }
+
+  const isHard = trendsState.tab === "hard";
+  const rows = (isHard ? data.hardWords : data.hotWords) || [];
+  if (!rows.length) {
+    listEl.innerHTML = `<p class="section-meta" style="margin:6px 0 0;">${
+      isHard ? "今日尚未出現高頻聽錯魔王字，快來挑戰一輪盲聽！" : "今日首發等你開局！完成 1 輪練習就會出現在全台熱度榜。"
+    }</p>`;
+    return;
+  }
+
+  const visible = rows.slice(0, 8);
+  listEl.innerHTML = visible
+    .map((entry, idx) => {
+      const w = store.getById(entry.id);
+      if (!w) return "";
+      const countText = isHard ? `錯 ${entry.mistakeCount} 次` : `${entry.count} 次`;
+      return `
+        <div class="trend-row">
+          <span class="trend-rank ${idx < 3 ? "top" : ""}">${idx + 1}</span>
+          <button class="word-play-mini" type="button" data-trend-play="${w.id}" aria-label="播放 ${escapeHtml(w.h)}">🔊</button>
+          <div class="word-body" data-trend-open="${w.id}" style="cursor:pointer;">
+            <div class="word-line-1">
+              <span class="word-en">${escapeHtml(w.w)}</span>
+              <span class="word-meta-tag">${escapeHtml(w.p)} · L${w.l}</span>
+            </div>
+            <div class="word-zh-preview">${escapeHtml(w.zh)}</div>
+          </div>
+          <span class="trend-count ${isHard ? "hard" : ""}">${countText}</span>
+        </div>
+      `;
+    })
+    .filter(Boolean)
+    .join("");
+
+  listEl.querySelectorAll("[data-trend-play]").forEach((btn) => {
+    btn.onclick = (e) => {
+      e.stopPropagation();
+      const w = store.getById(btn.dataset.trendPlay);
+      if (w) audio.speakWord(w);
+    };
+  });
+  listEl.querySelectorAll("[data-trend-open]").forEach((el) => {
+    el.onclick = () => {
+      const w = store.getById(el.dataset.trendOpen);
+      if (w) openWordDetail(w);
+    };
+  });
 }
 
 function filterWordsByScope(allWords, scope) {
@@ -556,6 +660,7 @@ function handleQuizAnswer(choiceIdx) {
   recordDailyActivity(state, { reviewed: 1, correct: isCorrect ? 1 : 0 });
   saveState(state);
   scheduleAutoSync();
+  statsClient.record(word.id, { isMistake: !isCorrect, mode: "quiz" });
 
   // 若為短句模式，補全空格高亮
   if (mode === "context") {
@@ -645,6 +750,9 @@ function advanceQuiz() {
 }
 
 function renderQuizSummary() {
+  // 本輪結算時批次打包上報全台匿名熱度（1 輪只打 1 次 API）
+  statsClient.flush();
+
   const mode = quiz.mode;
   const prefix = mode === "blind" ? "blind" : "context";
   const total = quiz.queue.length;
@@ -850,6 +958,7 @@ function stopCommute(updateUi = true) {
   commute.abortCtrl?.abort();
   commute.abortCtrl = null;
   audio.stop();
+  statsClient.flush();
   if (updateUi) renderCommuteDisplay("已暫停");
   screenDebug?.update();
 }
@@ -963,6 +1072,7 @@ async function runCommuteLoop(signal) {
     recordDailyActivity(state, { listened: 1 });
     saveState(state);
     scheduleAutoSync();
+    statsClient.record(item.id, { isMistake: false, mode: "commute" });
 
     await waitMs(750, signal);
     if (signal.aborted) break;
@@ -1396,6 +1506,27 @@ SOFTWARE.</pre>
   $("modal-backdrop").onclick = (e) => {
     if (e.target === $("modal-backdrop")) closeModal();
   };
+
+  // 全台熱度排行分頁切換（熱門單字 / 最常聽錯）
+  document.querySelectorAll("[data-trend-tab]").forEach((chip) => {
+    chip.onclick = () => {
+      trendsState.tab = chip.dataset.trendTab === "hard" ? "hard" : "hot";
+      document.querySelectorAll("[data-trend-tab]").forEach((c) => {
+        c.classList.toggle("active", c.dataset.trendTab === trendsState.tab);
+      });
+      renderTaiwanTrends();
+    };
+  });
+
+  // 切換分頁或關閉瀏覽器時用 sendBeacon 一次送出尚未結算的批次紀錄
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") {
+      statsClient.flush({ useBeacon: true });
+    }
+  });
+  window.addEventListener("pagehide", () => {
+    statsClient.flush({ useBeacon: true });
+  });
 
   // 鍵盤快捷鍵（桌面練英聽超順手）
   document.addEventListener("keydown", (e) => {

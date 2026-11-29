@@ -9,6 +9,7 @@
  */
 
 import { onRequestGet as syncGet, onRequestPut as syncPut } from "../functions/api/sync.js";
+import { handleStatsBatchPost, handleStatsTodayGet } from "../functions/api/stats.js";
 
 const AUDIO_KEY_RE = /^(?:manifest\.json|(?:us|uk)\/L[1-6]-\d{4}(?:_ex)?\.mp3)$/;
 
@@ -178,6 +179,38 @@ export default {
         headers: {
           "Content-Type": "application/json; charset=utf-8",
           Allow: "GET, PUT, OPTIONS",
+        },
+      });
+    }
+
+    if (url.pathname === "/api/stats/batch") {
+      if (request.method === "POST") {
+        return handleStatsBatchPost({ request, env, ctx });
+      }
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: { Allow: "POST, OPTIONS" } });
+      }
+      return new Response(JSON.stringify({ ok: false, error: "Method Not Allowed" }), {
+        status: 405,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          Allow: "POST, OPTIONS",
+        },
+      });
+    }
+
+    if (url.pathname === "/api/stats/today") {
+      if (request.method === "GET") {
+        return handleStatsTodayGet({ request, env, ctx });
+      }
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: { Allow: "GET, OPTIONS" } });
+      }
+      return new Response(JSON.stringify({ ok: false, error: "Method Not Allowed" }), {
+        status: 405,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          Allow: "GET, OPTIONS",
         },
       });
     }
