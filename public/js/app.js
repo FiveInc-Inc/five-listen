@@ -221,6 +221,17 @@ function masteryLabel(st) {
   return "尚未練習";
 }
 
+function syncViewportLock() {
+  if (typeof document === "undefined") return;
+  const shouldLock =
+    (activeTab === "blind" || activeTab === "context") &&
+    (quiz.viewState === "question" || quiz.viewState === "reveal");
+  document.body.classList.toggle("quiz-viewport-lock", shouldLock);
+  if (shouldLock && typeof window !== "undefined") {
+    window.scrollTo(0, 0);
+  }
+}
+
 /* ==================== 頁面切換 ==================== */
 function switchTab(tabName) {
   if (activeTab === "commute" && tabName !== "commute" && commute.playing) {
@@ -250,6 +261,7 @@ function switchTab(tabName) {
   } else if (tabName === "library") {
     ensureLibraryLoaded();
   }
+  syncViewportLock();
   screenDebug?.update();
 }
 
@@ -391,6 +403,7 @@ function _beginQuizWithWords(mode, overrideScope, allWords) {
 
   if (queue.length === 0) {
     quiz.viewState = "empty";
+    $(`${prefix}-stage-wrap`).classList.remove("is-revealed");
     $(`${prefix}-stage-wrap`).style.display = "none";
     $(`${prefix}-summary`).style.display = "block";
     $(`${prefix}-summary`).innerHTML = `
@@ -401,6 +414,7 @@ function _beginQuizWithWords(mode, overrideScope, allWords) {
       </div>
     `;
     $(`${prefix}-empty-home`).onclick = () => switchTab("home");
+    syncViewportLock();
     screenDebug?.update();
     return;
   }
@@ -418,6 +432,8 @@ function renderQuizQuestion() {
   quiz.answered = false;
   quiz.replays = 0;
   quiz.usedClue = false;
+  $(`${prefix}-stage-wrap`).classList.remove("is-revealed");
+  syncViewportLock();
   screenDebug?.update();
 
   $(`${prefix}-progress`).textContent = `${quiz.idx + 1} / ${total}`;
@@ -545,46 +561,71 @@ function handleQuizAnswer(choiceIdx) {
 
   const nextCard = state.progress[word.id];
   const srsHint = isCorrect
-    ? `答對！已排程 ${nextCard.intervalDays} 天後複習`
-    : "已加入錯題本，稍後會優先安排再聽一次";
+    ? `排程 ${nextCard.intervalDays} 天後複習`
+    : "已進錯題本 · 稍後再練";
+
+  // 例句呈現：若有 match，高亮標示目標單字（盲聽與短句都能一眼抓重點）
+  let exampleHtml = "";
+  if (word.ex) {
+    const masked = maskExampleSentence(word.ex);
+    const enMarkup = masked
+      ? `${escapeHtml(masked.before)}<span class="cloze-reveal">${escapeHtml(masked.surface)}</span>${escapeHtml(masked.after)}`
+      : escapeHtml(word.ex.en);
+    exampleHtml = `
+      <div class="example-box">
+        <p class="example-en">${enMarkup}</p>
+        <p class="example-zh">${escapeHtml(word.ex.zh)}</p>
+      </div>
+    `;
+  }
+
+  // 答錯時額外顯示剛剛誤選的詞（英文 + 中文）做即時辨析
+  const wrongCompareHtml =
+    !isCorrect && chosen
+      ? `<div class="wrong-compare-box">
+           <strong>✕ 你剛選了：</strong>${escapeHtml(chosen.word || chosen.label || "")}${chosen.pos ? ` (${escapeHtml(chosen.pos)})` : ""} — ${escapeHtml(chosen.zh || "")}
+         </div>`
+      : "";
+
+  const stageWrap = $(`${prefix}-stage-wrap`);
+  stageWrap.classList.add("is-revealed");
 
   const revealEl = $(`${prefix}-reveal`);
-  revealEl.style.display = "block";
+  revealEl.style.display = "flex";
   revealEl.innerHTML = `
-    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
-      <strong style="color:${isCorrect ? "var(--ok)" : "var(--danger)"};">${isCorrect ? "✓ 聽懂了！" : "✕ 再聽一次記起來"}</strong>
-      <span class="section-meta">${srsHint}</span>
+    <div class="reveal-scroll-body">
+      <div class="reveal-status-bar">
+        <strong style="color:${isCorrect ? "var(--ok)" : "var(--danger)"};">${isCorrect ? "✓ 聽懂了！" : "✕ 再聽一次記起來"}</strong>
+        <span class="section-meta">Level ${word.l} · ${srsHint}</span>
+      </div>
+      <div class="reveal-word-row">
+        <span class="reveal-word">${escapeHtml(word.w)}</span>
+        ${word.ipa ? `<span class="reveal-ipa">/${escapeHtml(word.ipa)}/</span>` : ""}
+        <span class="reveal-pos">${escapeHtml(word.p)}</span>
+      </div>
+      <p class="reveal-zh">${escapeHtml(word.zh)}</p>
+      ${wrongCompareHtml}
+      ${word.ss ? `<div class="stress-tip">⚠ 重音換位字：名詞重音在前、動詞重音在後。</div>` : ""}
+      ${exampleHtml}
     </div>
-    <div class="reveal-word-row">
-      <span class="reveal-word">${escapeHtml(word.w)}</span>
-      ${word.ipa ? `<span class="reveal-ipa">/${escapeHtml(word.ipa)}/</span>` : ""}
-      <span class="reveal-pos">${escapeHtml(word.p)}</span>
-    </div>
-    <p class="reveal-zh">${escapeHtml(word.zh)}</p>
-    ${word.ss ? `<div class="stress-tip">⚠ 重音換位字：動詞與名詞重音不同，建議點下方例句多聽一次。</div>` : ""}
-    ${
-      word.ex
-        ? `<div class="example-box">
-             <p class="example-en">${escapeHtml(word.ex.en)}</p>
-             <p class="example-zh">${escapeHtml(word.ex.zh)}</p>
-           </div>`
-        : ""
-    }
     <div class="reveal-footer">
-      <button id="${prefix}-relisten-word" class="btn btn-sm" type="button">🔊 再聽單字</button>
-      ${word.ex ? `<button id="${prefix}-relisten-ex" class="btn btn-sm" type="button">💬 聽例句</button>` : ""}
-      <button id="${prefix}-next-btn" class="btn btn-primary" style="margin-left:auto;" type="button">
-        ${quiz.idx + 1 >= quiz.queue.length ? "查看本輪成績 →" : "下一題 (Enter) →"}
+      <button id="${prefix}-relisten-word" class="btn btn-sm" type="button">🔊 再聽</button>
+      <button id="${prefix}-relisten-slow" class="btn btn-sm" type="button">🐢 慢速</button>
+      ${word.ex ? `<button id="${prefix}-relisten-ex" class="btn btn-sm" type="button">💬 例句</button>` : ""}
+      <button id="${prefix}-next-btn" class="btn btn-primary reveal-next-btn" type="button">
+        ${quiz.idx + 1 >= quiz.queue.length ? "查看成績 →" : "下一題 →"}
       </button>
     </div>
   `;
 
   $(`${prefix}-relisten-word`).onclick = () => audio.speakWord(word);
+  $(`${prefix}-relisten-slow`).onclick = () => audio.speakWord(word, { rate: 0.72 });
   const exBtn = $(`${prefix}-relisten-ex`);
   if (exBtn) exBtn.onclick = () => audio.speakExample(word);
   $(`${prefix}-next-btn`).onclick = advanceQuiz;
 
   quiz.viewState = "reveal";
+  syncViewportLock();
   screenDebug?.update();
 }
 
@@ -604,6 +645,8 @@ function renderQuizSummary() {
   const acc = total ? Math.round((quiz.correctCount / total) * 100) : 0;
 
   quiz.viewState = "summary";
+  $(`${prefix}-stage-wrap`).classList.remove("is-revealed");
+  syncViewportLock();
   screenDebug?.update();
 
   $(`${prefix}-bar`).style.width = "100%";

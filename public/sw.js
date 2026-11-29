@@ -1,4 +1,4 @@
-const CACHE_NAME = "fivelisten-v7";
+const CACHE_NAME = "fivelisten-v8";
 const APP_SHELL = [
   "./",
   "./index.html",
