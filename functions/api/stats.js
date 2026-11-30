@@ -10,6 +10,7 @@
  */
 
 const WORD_ID_RE = /^L[1-6]-\d{4}$/;
+const LEARNER_TOKEN_RE = /^[A-Za-z0-9_-]{8,64}$/;
 const MAX_BODY_BYTES = 16 * 1024;
 const MAX_WORDS_PER_BATCH = 60;
 const MAX_PER_WORD_COUNT = 20;
@@ -35,6 +36,11 @@ const SCHEMA_STATEMENTS = [
     commute_count INTEGER NOT NULL DEFAULT 0,
     updated_at INTEGER NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS daily_learners (
+    date TEXT NOT NULL,
+    learner_hash TEXT NOT NULL,
+    PRIMARY KEY (date, learner_hash)
+  )`,
 ];
 
 let schemaBootstrapped = false;
@@ -46,6 +52,16 @@ export function taiwanDateKey(nowMs = Date.now()) {
   const m = String(tw.getUTCMonth() + 1).padStart(2, "0");
   const d = String(tw.getUTCDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+/** 將台灣日期與每日匿名隨機 token 雜湊（SHA-256 取前 24 hex 字元），僅供同日去重 */
+export async function hashDailyLearner(date, learnerToken) {
+  const data = new TextEncoder().encode(`${date}:${learnerToken}`);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("")
+    .slice(0, 24);
 }
 
 function clampInt(val, min, max) {
@@ -122,11 +138,15 @@ export function normalizeBatchPayload(body) {
     return { valid: false, error: "批次內容為空" };
   }
 
+  const rawToken = typeof body.learnerToken === "string" ? body.learnerToken.trim() : "";
+  const learnerToken = LEARNER_TOKEN_RE.test(rawToken) ? rawToken : null;
+
   return {
     valid: true,
     words,
     quizCount: quizCount || (commuteCount === 0 ? Math.min(MAX_QUIZ_COUNT, inferredTotal) : 0),
     commuteCount,
+    learnerToken,
   };
 }
 
@@ -155,6 +175,7 @@ export async function handleStatsBatchPost({ request, env }) {
 
   const date = taiwanDateKey();
   const now = Date.now();
+  const learnerHash = parsed.learnerToken ? await hashDailyLearner(date, parsed.learnerToken) : null;
 
   try {
     await runWithSchemaAutoInit(env.DB, async () => {
@@ -167,6 +188,14 @@ export async function handleStatsBatchPost({ request, env }) {
              commute_count = commute_count + excluded.commute_count,
              updated_at = excluded.updated_at`
         ).bind(date, parsed.quizCount, parsed.commuteCount, now),
+        ...(learnerHash
+          ? [
+              env.DB.prepare(
+                `INSERT OR IGNORE INTO daily_learners (date, learner_hash)
+                 VALUES (?, ?)`
+              ).bind(date, learnerHash),
+            ]
+          : []),
         ...parsed.words.map((w) =>
           env.DB.prepare(
             `INSERT INTO daily_word_stats (date, word_id, count, mistake_count)
@@ -207,6 +236,8 @@ export async function handleStatsTodayGet({ request, env, ctx }) {
         quizCount: 0,
         commuteCount: 0,
         totalCount: 0,
+        activeLearners: 0,
+        allTimeCount: 0,
         hotWords: [],
         hardWords: [],
       },
@@ -219,7 +250,7 @@ export async function handleStatsTodayGet({ request, env, ctx }) {
   const url = new URL(request.url);
   const cache = typeof caches !== "undefined" ? caches.default : null;
   const cacheKey = cache
-    ? new Request(`${url.origin}/api/stats/today?d=${date}`, { method: "GET" })
+    ? new Request(`${url.origin}/api/stats/today?d=${date}&v=2`, { method: "GET" })
     : null;
 
   if (cacheKey) {
@@ -229,10 +260,16 @@ export async function handleStatsTodayGet({ request, env, ctx }) {
 
   try {
     const result = await runWithSchemaAutoInit(env.DB, async () => {
-      const [totalsRes, hotRes, hardRes] = await env.DB.batch([
+      const [totalsRes, learnersRes, allTimeRes, hotRes, hardRes] = await env.DB.batch([
         env.DB.prepare(
           `SELECT quiz_count, commute_count, updated_at FROM daily_totals WHERE date = ?`
         ).bind(date),
+        env.DB.prepare(
+          `SELECT COUNT(*) AS count FROM daily_learners WHERE date = ?`
+        ).bind(date),
+        env.DB.prepare(
+          `SELECT COALESCE(SUM(quiz_count + commute_count), 0) AS total FROM daily_totals`
+        ),
         env.DB.prepare(
           `SELECT word_id, count, mistake_count
            FROM daily_word_stats
@@ -252,6 +289,8 @@ export async function handleStatsTodayGet({ request, env, ctx }) {
       const totalRow = totalsRes?.results?.[0] || null;
       const quizCount = Number(totalRow?.quiz_count || 0);
       const commuteCount = Number(totalRow?.commute_count || 0);
+      const activeLearners = Number(learnersRes?.results?.[0]?.count || 0);
+      const allTimeCount = Number(allTimeRes?.results?.[0]?.total || 0);
 
       const hotWords = (hotRes?.results || []).map((r) => ({
         id: r.word_id,
@@ -272,6 +311,8 @@ export async function handleStatsTodayGet({ request, env, ctx }) {
         quizCount,
         commuteCount,
         totalCount: quizCount + commuteCount,
+        activeLearners,
+        allTimeCount,
         updatedAt: Number(totalRow?.updated_at || Date.now()),
         cacheSeconds: CACHE_TTL_SECONDS,
         hotWords,

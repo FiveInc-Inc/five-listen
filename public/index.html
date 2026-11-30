@@ -140,13 +140,23 @@
           <span class="section-meta" id="trends-meta">每 5 分鐘更新 · 免帳號匿名</span>
         </div>
         <div class="trends-summary">
-          <div class="trends-total-box">
-            <span class="trends-total-num" id="trends-total-count">—</span>
-            <span class="trends-total-lbl" id="trends-total-sub">今日全台累計練習題數</span>
+          <div class="trends-metrics">
+            <div class="trends-metric">
+              <span class="trends-total-num" id="trends-learners-count">—</span>
+              <span class="trends-total-lbl">今日一起練人數</span>
+            </div>
+            <span class="trends-divider" aria-hidden="true"></span>
+            <div class="trends-metric">
+              <span class="trends-total-num" id="trends-total-count">—</span>
+              <span class="trends-total-lbl">今日累計題數</span>
+            </div>
           </div>
-          <div class="trends-tabs" role="tablist" aria-label="排行切換">
-            <button class="chip active" type="button" data-trend-tab="hot">🔥 熱門單字</button>
-            <button class="chip" type="button" data-trend-tab="hard">💀 最常聽錯</button>
+          <div class="trends-summary-foot">
+            <span class="trends-total-lbl" id="trends-total-sub">載入中…</span>
+            <div class="trends-tabs" role="tablist" aria-label="排行切換">
+              <button class="chip active" type="button" data-trend-tab="hot">🔥 熱門單字</button>
+              <button class="chip" type="button" data-trend-tab="hard">💀 最常聽錯</button>
+            </div>
           </div>
         </div>
         <div class="trends-list" id="trends-word-list">

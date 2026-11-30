@@ -258,6 +258,7 @@ function switchTab(tabName) {
   if (navBtn) navBtn.classList.add("active");
 
   if (tabName === "home") {
+    statsClient.flush();
     refreshHome();
   } else if (tabName === "blind" && quiz.mode !== "blind") {
     startQuiz("blind");
@@ -391,17 +392,34 @@ function renderTaiwanTrends() {
   }
   card.style.display = "block";
 
+  const learnersEl = $("trends-learners-count");
   const totalEl = $("trends-total-count");
   const subEl = $("trends-total-sub");
   const metaEl = $("trends-meta");
   const listEl = $("trends-word-list");
 
+  const learners = Number(data.activeLearners || 0);
   const total = Number(data.totalCount || 0);
+  const allTime = Number(data.allTimeCount || 0);
+
+  if (learnersEl) {
+    learnersEl.textContent = `${learners.toLocaleString()} 人`;
+  }
   totalEl.textContent = `${total.toLocaleString()} 題`;
-  subEl.textContent =
-    total > 0
-      ? `今日全台累計（測驗 ${Number(data.quizCount || 0).toLocaleString()} · 通勤 ${Number(data.commuteCount || 0).toLocaleString()}）`
-      : "今日剛開局 · 完成 1 輪練習即計入統計";
+  if (total > 0) {
+    const parts = [
+      `測驗 ${Number(data.quizCount || 0).toLocaleString()}`,
+      `通勤 ${Number(data.commuteCount || 0).toLocaleString()}`,
+    ];
+    if (allTime > total) {
+      parts.push(`全站累積 ${allTime.toLocaleString()} 題`);
+    }
+    subEl.textContent = parts.join(" · ");
+  } else if (allTime > 0) {
+    subEl.textContent = `今日剛開局 · 全站累積 ${allTime.toLocaleString()} 題`;
+  } else {
+    subEl.textContent = "今日剛開局 · 完成 1 輪練習即計入統計";
+  }
   if (metaEl && data.date) {
     metaEl.textContent = `${data.date} · 每 5 分鐘更新 · 零個資`;
   }

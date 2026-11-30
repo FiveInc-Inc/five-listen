@@ -8,8 +8,28 @@
  */
 
 const QUEUE_STORAGE_KEY = "fivelisten_stats_queue_v1";
+const DAILY_TOKEN_STORAGE_KEY = "fivelisten_daily_anon_v1";
 const AUTO_FLUSH_THRESHOLD = 15;
 const WORD_ID_RE = /^L[1-6]-\d{4}$/;
+const LEARNER_TOKEN_RE = /^[A-Za-z0-9_-]{8,64}$/;
+
+/** 計算台灣時區（UTC+8）日期鍵 YYYY-MM-DD */
+export function taiwanDateKey(nowMs = Date.now()) {
+  const tw = new Date(nowMs + 8 * 60 * 60 * 1000);
+  const y = tw.getUTCFullYear();
+  const m = String(tw.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(tw.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function generateRandomToken() {
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  return `${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`.slice(0, 24);
+}
 
 function createEmptyQueue() {
   return {
@@ -20,11 +40,56 @@ function createEmptyQueue() {
 }
 
 export class StatsCollector {
-  constructor({ endpoint = "/api/stats", storage = typeof localStorage !== "undefined" ? localStorage : null } = {}) {
+  constructor({
+    endpoint = "/api/stats",
+    storage = typeof localStorage !== "undefined" ? localStorage : null,
+    nowFn = () => Date.now(),
+  } = {}) {
     this.endpoint = endpoint;
     this.storage = storage;
+    this.nowFn = nowFn;
     this.flushing = false;
+    this._dailyToken = null;
     this.queue = this._loadQueue();
+  }
+
+  /** 依台灣時區（UTC+8）產生當日匿名隨機 token，隔日自動換新、跨日不可追蹤 */
+  getDailyLearnerToken(nowMs = this.nowFn()) {
+    const today = taiwanDateKey(nowMs);
+    if (this._dailyToken && this._dailyToken.date === today && LEARNER_TOKEN_RE.test(this._dailyToken.token)) {
+      return this._dailyToken.token;
+    }
+
+    if (this.storage) {
+      try {
+        const raw = this.storage.getItem(DAILY_TOKEN_STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (
+            parsed &&
+            parsed.date === today &&
+            typeof parsed.token === "string" &&
+            LEARNER_TOKEN_RE.test(parsed.token)
+          ) {
+            this._dailyToken = { date: today, token: parsed.token };
+            return parsed.token;
+          }
+        }
+      } catch {
+        // ignore corrupted storage
+      }
+    }
+
+    const token = generateRandomToken();
+    this._dailyToken = { date: today, token };
+    if (this.storage) {
+      try {
+        this.storage.setItem(DAILY_TOKEN_STORAGE_KEY, JSON.stringify(this._dailyToken));
+      } catch {
+        // ignore quota / private mode
+      }
+    }
+    return token;
   }
 
   _loadQueue() {
@@ -91,6 +156,7 @@ export class StatsCollector {
       words,
       quizCount: this.queue.quizCount,
       commuteCount: this.queue.commuteCount,
+      learnerToken: this.getDailyLearnerToken(),
     };
     this.queue = createEmptyQueue();
     this._saveQueue();
