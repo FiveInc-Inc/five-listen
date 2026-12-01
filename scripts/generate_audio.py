@@ -205,7 +205,13 @@ async def probe_azure(session, endpoint: str, api_key: str) -> None:
     async with session.post(endpoint, data=ssml, headers=headers) as resp:
         if resp.status != 200:
             err = (await resp.text())[:300].strip()
-            raise FatalTTSError(f"Azure Speech 探測失敗 (HTTP {resp.status})：{err}")
+            diag = {
+                k: v
+                for k, v in resp.headers.items()
+                if k.lower() in ("retry-after", "x-ms-error-code", "x-ratelimit-remaining", "x-ratelimit-reset", "www-authenticate")
+            }
+            diag_str = f" | headers={diag}" if diag else ""
+            raise FatalTTSError(f"Azure Speech 探測失敗 (HTTP {resp.status})：{err}{diag_str}")
         data = await resp.read()
         if not is_valid_mp3_bytes(data):
             raise FatalTTSError(f"Azure Speech 探測回傳非有效 MP3 (bytes={len(data)})")

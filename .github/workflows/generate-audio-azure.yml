@@ -33,6 +33,11 @@ on:
         required: true
         type: boolean
         default: true
+      probe_only:
+        description: "僅送出 1 次 hello 探測（不產檔、不覆寫 R2 與備份分支）"
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -49,18 +54,21 @@ jobs:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          PROBE_ONLY: ${{ inputs.probe_only }}
         run: |
           missing=""
           [ -z "$AZURE_SPEECH_KEY" ] && missing="$missing AZURE_SPEECH_KEY"
           [ -z "$AZURE_SPEECH_REGION" ] && missing="$missing AZURE_SPEECH_REGION"
-          [ -z "$R2_ACCOUNT_ID" ] && missing="$missing R2_ACCOUNT_ID"
-          [ -z "$R2_ACCESS_KEY_ID" ] && missing="$missing R2_ACCESS_KEY_ID"
-          [ -z "$R2_SECRET_ACCESS_KEY" ] && missing="$missing R2_SECRET_ACCESS_KEY"
+          if [ "$PROBE_ONLY" != "true" ]; then
+            [ -z "$R2_ACCOUNT_ID" ] && missing="$missing R2_ACCOUNT_ID"
+            [ -z "$R2_ACCESS_KEY_ID" ] && missing="$missing R2_ACCESS_KEY_ID"
+            [ -z "$R2_SECRET_ACCESS_KEY" ] && missing="$missing R2_SECRET_ACCESS_KEY"
+          fi
           if [ -n "$missing" ]; then
             echo "::error::缺少必要 Secrets:$missing"
             exit 1
           fi
-          echo "所有必要 Secrets 皆已就緒（region=${AZURE_SPEECH_REGION}）"
+          echo "所有必要 Secrets 皆已就緒（region=${AZURE_SPEECH_REGION}, probe_only=${PROBE_ONLY}）"
 
       - name: 簽出主分支程式碼與詞庫資料
         uses: actions/checkout@v4
@@ -68,10 +76,14 @@ jobs:
           fetch-depth: 1
 
       - name: 安裝 Python aiohttp 與 rclone
+        env:
+          PROBE_ONLY: ${{ inputs.probe_only }}
         run: |
           python3 -m pip install --quiet aiohttp
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq rclone
+          if [ "$PROBE_ONLY" != "true" ]; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq rclone
+          fi
 
       - name: 透過 Azure AI Speech 重新產生高品質神經語音 MP3
         env:
@@ -81,7 +93,15 @@ jobs:
           LEVELS: ${{ inputs.levels }}
           CONCURRENCY: ${{ inputs.concurrency }}
           AUDIO_VERSION: ${{ inputs.audio_version }}
+          PROBE_ONLY: ${{ inputs.probe_only }}
         run: |
+          if [ "$PROBE_ONLY" = "true" ]; then
+            python3 scripts/generate_audio.py \
+              --provider azure \
+              --probe-only
+            exit 0
+          fi
+
           ACCENT_ARGS="us uk"
           if [ "$ACCENTS" = "us" ]; then
             ACCENT_ARGS="us"
@@ -105,6 +125,7 @@ jobs:
           cat audio_dist/manifest.json
 
       - name: 高速並行上傳新 MP3 與 manifest.json 至 Cloudflare R2
+        if: ${{ !inputs.probe_only }}
         env:
           R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
@@ -164,7 +185,7 @@ jobs:
           echo "已成功上傳至 R2 Bucket: ${BUCKET_NAME}（version=${AUDIO_VERSION}）"
 
       - name: 打包並更新 audio-packs 備份分支
-        if: ${{ inputs.update_audio_packs }}
+        if: ${{ !inputs.probe_only && inputs.update_audio_packs }}
         env:
           ACCENTS: ${{ inputs.accents }}
           LEVELS: ${{ inputs.levels }}
