@@ -67,7 +67,7 @@ export class AudioEngine {
 
   async _loadManifest() {
     try {
-      const res = await fetch("audio/manifest.json");
+      const res = await fetch("audio/manifest.json?v=2");
       if (res.ok) {
         const data = await res.json();
         this.audioManifest = { available: {}, baseUrl: "", ...data };
@@ -95,11 +95,13 @@ export class AudioEngine {
 
   _audioUrl(relPath) {
     const base = (this.audioManifest?.baseUrl || "").replace(/\/+$/, "");
-    return base ? `${base}/${relPath}` : `audio/${relPath}`;
+    const path = base ? `${base}/${relPath}` : `audio/${relPath}`;
+    const ver = typeof this.audioManifest?.version === "string" ? this.audioManifest.version.trim() : "";
+    return ver ? `${path}?v=${encodeURIComponent(ver)}` : path;
   }
 
   async _fetchAudioBlobWithDiskCache(url) {
-    const AUDIO_CACHE = "fivelisten-audio-v1";
+    const AUDIO_CACHE = "fivelisten-audio-v2";
     let diskCache = null;
 
     // 1. 優先讀取裝置本機持久 Cache Storage（重開 App / 隔天複習也不會打 Cloudflare）

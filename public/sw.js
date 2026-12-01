@@ -1,5 +1,5 @@
-const CACHE_NAME = "fivelisten-v13";
-const AUDIO_CACHE_NAME = "fivelisten-audio-v1";
+const CACHE_NAME = "fivelisten-v14";
+const AUDIO_CACHE_NAME = "fivelisten-audio-v2";
 const APP_SHELL = [
   "./",
   "./index.html",

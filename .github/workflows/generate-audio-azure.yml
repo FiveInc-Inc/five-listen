@@ -1,0 +1,204 @@
+name: 使用 Azure AI Speech 重新產生 MP3 並上傳 Cloudflare R2
+
+on:
+  workflow_dispatch:
+    inputs:
+      accents:
+        description: "要重新產生的口音（both = 美音＋英音全部 21,504 檔；us = 僅美音 10,752 檔；uk = 僅英音 10,752 檔）"
+        required: true
+        type: choice
+        default: "both"
+        options:
+          - both
+          - us
+          - uk
+      levels:
+        description: "要產生的級數（空白分隔，預設 1 2 3 4 5 6）"
+        required: true
+        default: "1 2 3 4 5 6"
+      concurrency:
+        description: "Azure Speech 並發連線數（S0 建議 16~24；若遇 429 可調降）"
+        required: true
+        default: "20"
+      audio_version:
+        description: "manifest.json 快取版本標記（供前端自動淘汰舊版快取）"
+        required: true
+        default: "azure-v2"
+      bucket_name:
+        description: "Cloudflare R2 Bucket 名稱"
+        required: true
+        default: "five-listen-audio"
+      update_audio_packs:
+        description: "同步打包更新 audio-packs 備份分支"
+        required: true
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  generate-and-upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: 檢查必要 Secrets
+        env:
+          AZURE_SPEECH_KEY: ${{ secrets.AZURE_SPEECH_KEY }}
+          AZURE_SPEECH_REGION: ${{ secrets.AZURE_SPEECH_REGION }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: |
+          missing=""
+          [ -z "$AZURE_SPEECH_KEY" ] && missing="$missing AZURE_SPEECH_KEY"
+          [ -z "$AZURE_SPEECH_REGION" ] && missing="$missing AZURE_SPEECH_REGION"
+          [ -z "$R2_ACCOUNT_ID" ] && missing="$missing R2_ACCOUNT_ID"
+          [ -z "$R2_ACCESS_KEY_ID" ] && missing="$missing R2_ACCESS_KEY_ID"
+          [ -z "$R2_SECRET_ACCESS_KEY" ] && missing="$missing R2_SECRET_ACCESS_KEY"
+          if [ -n "$missing" ]; then
+            echo "::error::缺少必要 Secrets:$missing"
+            exit 1
+          fi
+          echo "所有必要 Secrets 皆已就緒（region=${AZURE_SPEECH_REGION}）"
+
+      - name: 簽出主分支程式碼與詞庫資料
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 安裝 Python aiohttp 與 rclone
+        run: |
+          python3 -m pip install --quiet aiohttp
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq rclone
+
+      - name: 透過 Azure AI Speech 重新產生高品質神經語音 MP3
+        env:
+          AZURE_SPEECH_KEY: ${{ secrets.AZURE_SPEECH_KEY }}
+          AZURE_SPEECH_REGION: ${{ secrets.AZURE_SPEECH_REGION }}
+          ACCENTS: ${{ inputs.accents }}
+          LEVELS: ${{ inputs.levels }}
+          CONCURRENCY: ${{ inputs.concurrency }}
+          AUDIO_VERSION: ${{ inputs.audio_version }}
+        run: |
+          ACCENT_ARGS="us uk"
+          if [ "$ACCENTS" = "us" ]; then
+            ACCENT_ARGS="us"
+          elif [ "$ACCENTS" = "uk" ]; then
+            ACCENT_ARGS="uk"
+          fi
+
+          # shellcheck disable=SC2086
+          python3 scripts/generate_audio.py \
+            --provider azure \
+            --data-dir public/data \
+            --out-dir audio_dist \
+            --levels $LEVELS \
+            --accent $ACCENT_ARGS \
+            --concurrency "$CONCURRENCY" \
+            --base-url "" \
+            --version "$AUDIO_VERSION" \
+            --force
+
+          echo "已產出 MP3 總數：$(find audio_dist -name '*.mp3' | wc -l)"
+          cat audio_dist/manifest.json
+
+      - name: 高速並行上傳新 MP3 與 manifest.json 至 Cloudflare R2
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          BUCKET_NAME: ${{ inputs.bucket_name }}
+          ACCENTS: ${{ inputs.accents }}
+          AUDIO_VERSION: ${{ inputs.audio_version }}
+        run: |
+          mkdir -p ~/.config/rclone
+          cat > ~/.config/rclone/rclone.conf <<EOF
+          [r2]
+          type = s3
+          provider = Cloudflare
+          access_key_id = ${R2_ACCESS_KEY_ID}
+          secret_access_key = ${R2_SECRET_ACCESS_KEY}
+          endpoint = https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com
+          acl = private
+          no_check_bucket = true
+          EOF
+
+          # 若僅重產單一口音，先合併 R2 既有 manifest 保留另一口音清單
+          if [ "$ACCENTS" != "both" ]; then
+            rclone copyto "r2:${BUCKET_NAME}/manifest.json" existing_manifest.json 2>/dev/null || true
+            python3 - <<'PY'
+          import json
+          from pathlib import Path
+          new_p = Path("audio_dist/manifest.json")
+          old_p = Path("existing_manifest.json")
+          new_m = json.loads(new_p.read_text(encoding="utf-8"))
+          if old_p.exists():
+              try:
+                  old_m = json.loads(old_p.read_text(encoding="utf-8"))
+                  for k, v in (old_m.get("available") or {}).items():
+                      new_m.setdefault("available", {})
+                      if not new_m["available"].get(k):
+                          new_m["available"][k] = v
+              except Exception:
+                  pass
+          new_p.write_text(json.dumps(new_m, ensure_ascii=False, indent=2), encoding="utf-8")
+          PY
+          fi
+
+          # --checksum 確保所有新產 Azure MP3 必定覆寫舊版 Edge TTS 檔案
+          rclone copy audio_dist "r2:${BUCKET_NAME}" \
+            --exclude "manifest.json" \
+            --checksum \
+            --header-upload "Cache-Control: public, max-age=31536000, immutable" \
+            --transfers 48 \
+            --checkers 48 \
+            --fast-list \
+            --stats 15s
+
+          rclone copyto audio_dist/manifest.json "r2:${BUCKET_NAME}/manifest.json" \
+            --header-upload "Cache-Control: public, max-age=300" \
+            --header-upload "Content-Type: application/json; charset=utf-8"
+
+          echo "已成功上傳至 R2 Bucket: ${BUCKET_NAME}（version=${AUDIO_VERSION}）"
+
+      - name: 打包並更新 audio-packs 備份分支
+        if: ${{ inputs.update_audio_packs }}
+        env:
+          ACCENTS: ${{ inputs.accents }}
+          LEVELS: ${{ inputs.levels }}
+          AUDIO_VERSION: ${{ inputs.audio_version }}
+        run: |
+          git clone --depth 1 --branch audio-packs "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" audio_packs_repo
+
+          ACCENT_LIST="us uk"
+          if [ "$ACCENTS" = "us" ]; then
+            ACCENT_LIST="us"
+          elif [ "$ACCENTS" = "uk" ]; then
+            ACCENT_LIST="uk"
+          fi
+
+          for acc in $ACCENT_LIST; do
+            for lvl in $LEVELS; do
+              echo "打包 audio-${acc}-level-${lvl}.tar.gz ..."
+              (
+                cd audio_dist
+                tar -czf "../audio_packs_repo/audio-${acc}-level-${lvl}.tar.gz" "${acc}/L${lvl}-"*.mp3
+              )
+            done
+          done
+
+          cp audio_dist/manifest.json audio_packs_repo/manifest.json
+
+          cd audio_packs_repo
+          git config user.name "fiveinc"
+          git config user.email "fiveinc@fiveinc.studio"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "audio-packs 無變更可提交"
+          else
+            git commit -m "chore(audio): regenerate MP3 packs via Azure AI Speech (${AUDIO_VERSION})"
+            git push origin audio-packs
+            echo "已更新 audio-packs 備份分支！"
+          fi

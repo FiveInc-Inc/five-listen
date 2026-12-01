@@ -68,8 +68,19 @@ jobs:
               "us": [1, 2, 3, 4, 5, 6] if acc in ("both", "us") else [],
               "uk": [1, 2, 3, 4, 5, 6] if acc in ("both", "uk") else [],
           }
+          out = {"baseUrl": "", "available": avail}
+          src_manifest = Path("audio_dl/manifest.json")
+          if src_manifest.exists():
+              try:
+                  old = json.loads(src_manifest.read_text(encoding="utf-8"))
+                  if old.get("version"):
+                      out["version"] = old["version"]
+                  if old.get("provider"):
+                      out["provider"] = old["provider"]
+              except Exception:
+                  pass
           Path("audio_dist/manifest.json").write_text(
-              json.dumps({"baseUrl": "", "available": avail}, ensure_ascii=False, indent=2),
+              json.dumps(out, ensure_ascii=False, indent=2),
               encoding="utf-8",
           )
           PY
@@ -96,6 +107,7 @@ jobs:
 
           rclone copy audio_dist "r2:${BUCKET_NAME}" \
             --exclude "manifest.json" \
+            --checksum \
             --header-upload "Cache-Control: public, max-age=31536000, immutable" \
             --transfers 48 \
             --checkers 48 \
